@@ -1,0 +1,71 @@
+---
+title: "Operator OS: Lightweight AI Agent Framework"
+description: "Operator OS is an ultra-lightweight AI agent framework written in Go. Run autonomous agents on edge hardware with under 10 MB memory and sub-second startup."
+---
+
+Operator OS is a lightweight, high-performance AI agent framework written in Go. It is designed for edge and resource-constrained environments — devices that are cheap, small, remote, or always-on. The goal is to make capable AI agents practical on inexpensive hardware without the memory overhead and operational weight of typical heavyweight stacks.
+
+## Why Operator OS
+
+Most agent frameworks assume abundant CPU, memory, and infrastructure. Operator OS is built for the opposite case. It ships as a single binary and runs with the same command on a Raspberry Pi Zero, an old Android phone, or a cloud server.
+
+<CardGroup cols={3}>
+  <Card title="Ultra-lightweight" icon="feather">
+    Under 10 MB memory footprint with cold starts in under one second on modest hardware.
+  </Card>
+  <Card title="Portable binary" icon="cube">
+    Single binary for x86_64, ARM64, and RISC-V with no runtime dependencies.
+  </Card>
+  <Card title="Persistent memory" icon="database">
+    Structured long-term context that survives restarts and reboots.
+  </Card>
+  <Card title="30+ model providers" icon="plug">
+    OpenAI, Anthropic, Gemini, Ollama, DeepSeek, Groq, and many more.
+  </Card>
+  <Card title="18+ channels" icon="satellite-dish">
+    Telegram, Discord, Slack, WhatsApp, Matrix, LINE, and more.
+  </Card>
+  <Card title="MCP support" icon="link">
+    Connect agents to external tools and data sources via Model Context Protocol.
+  </Card>
+</CardGroup>
+
+## Common use cases
+
+<CardGroup cols={3}>
+  <Card title="Autonomous engineering" icon="code">
+    Run coding and operational tasks through agents with terminal access and multi-step execution. Build, deploy, and maintain systems without manual intervention.
+  </Card>
+  <Card title="System automation" icon="clock">
+    Use built-in cron tooling for recurring jobs, scheduled checks, and reminders that run reliably on low-power hardware.
+  </Card>
+  <Card title="Information retrieval" icon="magnifying-glass">
+    Let agents search the web and gather information with minimal human intervention, backed by DuckDuckGo, Tavily, Brave, and more.
+  </Card>
+  <Card title="Edge and IoT deployments" icon="microchip">
+    Deploy on Raspberry Pi, Android, RISC-V boards, and other constrained devices where a full Python stack would be impractical.
+  </Card>
+  <Card title="Multi-channel messaging" icon="comments">
+    Connect a single agent to multiple chat platforms simultaneously and receive messages from Slack, Telegram, Discord, and WeChat through one gateway.
+  </Card>
+  <Card title="Local model hosting" icon="server">
+    Use Ollama or vLLM for fully offline agents, or mix local and hosted models behind one unified configuration.
+  </Card>
+</CardGroup>
+
+## Get started
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Get your first agent running in under five minutes using the WebUI, TUI, or CLI.
+  </Card>
+  <Card title="Installation" icon="download" href="/installation">
+    Download a prebuilt binary, use Docker, or build from source for your platform.
+  </Card>
+  <Card title="Providers and models" icon="brain" href="/guides/providers-models">
+    Configure 30+ AI providers and route requests to hosted or local models.
+  </Card>
+  <Card title="Channels" icon="satellite-dish" href="/guides/channels">
+    Integrate with Telegram, Discord, Slack, WhatsApp, and 14 more platforms.
+  </Card>
+</CardGroup>

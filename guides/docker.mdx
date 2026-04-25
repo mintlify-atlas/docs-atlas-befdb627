@@ -1,0 +1,130 @@
+---
+title: "Running Operator OS with Docker Compose"
+description: "Deploy Operator OS using Docker Compose in gateway mode, launcher mode, or as a one-shot agent. Covers environment variables, logs, and updating."
+---
+
+Docker Compose is the fastest way to run Operator OS without installing anything locally. The repository includes a `docker/docker-compose.yml` file with three profiles — `gateway`, `launcher`, and a one-shot agent service — covering most deployment patterns.
+
+## Before you start
+
+Clone the repository to get the Compose file:
+
+```bash
+git clone https://github.com/standardws/operator.git
+cd operator
+```
+
+<Note>
+  The Gateway binds to `127.0.0.1` by default. To expose it to the host machine or the network — for example in Docker, a VM, or a remote server — set `OPERATOR_GATEWAY_HOST=0.0.0.0`.
+</Note>
+
+## Gateway mode
+
+Gateway mode runs the webhook handlers, the Standard channel, and health endpoints on the gateway port. It does not include the web console.
+
+<Steps>
+  <Step title="Generate the initial config">
+    On first run, Operator generates `docker/data/config.json` and then exits. This only triggers when both `config.json` and the workspace directory are missing.
+
+    ```bash
+    docker compose -f docker/docker-compose.yml --profile gateway up
+    ```
+
+    Wait for the "First-run setup complete." message, then stop the container.
+  </Step>
+  <Step title="Add your API keys">
+    Open the generated config file and add your model provider API keys, bot tokens, and channel settings.
+
+    ```bash
+    vim docker/data/config.json
+    ```
+  </Step>
+  <Step title="Start in the background">
+    ```bash
+    docker compose -f docker/docker-compose.yml --profile gateway up -d
+    ```
+  </Step>
+  <Step title="Check that it's running">
+    ```bash
+    docker compose -f docker/docker-compose.yml logs -f operator-gateway
+    ```
+  </Step>
+</Steps>
+
+<Note>
+  The `gateway` profile serves webhook handlers and health endpoints on the gateway port. It does not expose generic REST chat endpoints such as `/chat` or `/a2a`. Those endpoints are available in launcher mode.
+</Note>
+
+## Launcher mode
+
+Launcher mode starts the web console — a browser-based UI for configuration and chat. It includes all three binaries (`operator`, `operator-launcher`, `operator-launcher-tui`) and manages the Gateway process automatically.
+
+```bash
+docker compose -f docker/docker-compose.yml --profile launcher up -d
+```
+
+Open `http://localhost:18800` in your browser. The launcher proxies the Standard WebSocket channel at `/standard/ws` on the launcher port, and also exposes `/api/standard/info`.
+
+<Warning>
+  The web console is protected by dashboard password login. Do not expose the launcher port to untrusted networks or the public internet.
+</Warning>
+
+## Agent mode
+
+Run a one-shot query or start an interactive session without the Gateway or web console:
+
+<CodeGroup>
+
+```bash One-shot message
+docker compose -f docker/docker-compose.yml run --rm operator-agent -m "What is 2+2?"
+```
+
+```bash Interactive mode
+docker compose -f docker/docker-compose.yml run --rm operator-agent
+```
+
+</CodeGroup>
+
+## Viewing logs
+
+```bash
+# Follow logs for the gateway service
+docker compose -f docker/docker-compose.yml logs -f operator-gateway
+
+# Follow logs for the launcher service
+docker compose -f docker/docker-compose.yml logs -f operator-launcher
+```
+
+## Stopping services
+
+```bash
+# Stop gateway mode
+docker compose -f docker/docker-compose.yml --profile gateway down
+
+# Stop launcher mode
+docker compose -f docker/docker-compose.yml --profile launcher down
+```
+
+## Updating
+
+Pull the latest images and restart:
+
+```bash
+docker compose -f docker/docker-compose.yml pull
+docker compose -f docker/docker-compose.yml --profile gateway up -d
+```
+
+Replace `gateway` with `launcher` if you are running launcher mode.
+
+## Environment variables
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `OPERATOR_GATEWAY_HOST` | `127.0.0.1` | Host interface the Gateway binds to. Set to `0.0.0.0` to expose outside the container. |
+| `OPERATOR_CONFIG` | `~/.operator/config.json` | Path to the config file. |
+| `OPERATOR_HOME` | `~/.operator` | Operator home directory for config, workspace, and data files. |
+| `OPERATOR_LOG_LEVEL` | _(gateway default)_ | Controls Gateway log verbosity. Mirrors `gateway.log_level` in `config.json`. |
+
+<Tip>
+  For remote access, Docker, or VM setups, set `OPERATOR_GATEWAY_HOST=0.0.0.0` or pass the `-public` flag to `operator-launcher` so the launcher listens on all interfaces.
+</Tip>

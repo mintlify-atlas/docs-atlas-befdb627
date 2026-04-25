@@ -1,0 +1,359 @@
+---
+title: "Configuring providers and models in Operator OS"
+description: "Connect Operator OS to 30+ AI providers including OpenAI, Anthropic, Gemini, Ollama, and more. Configure model_list, load balancing, and local models."
+---
+
+Operator OS supports more than 30 AI providers through a single `model_list` configuration block. You define each model entry once, assign it a name, and reference that name anywhere in your agent config. This lets you swap providers, add fallbacks, and mix local and hosted models without changing your agent logic.
+
+## The `model_list` format
+
+Every model entry in `model_list` has two required fields — `model_name` and `model` — plus an optional `provider` field that controls how the entry is routed.
+
+<ParamField body="model_name" type="string" required>
+  A unique identifier you choose. Referenced by `agents.defaults.model_name` and other per-agent config fields.
+</ParamField>
+
+<ParamField body="provider" type="string">
+  The provider identifier (e.g. `openai`, `anthropic`, `gemini`). When set, `model` is sent to that provider unchanged. When omitted, Operator treats the first `/` in `model` as the provider prefix.
+</ParamField>
+
+<ParamField body="model" type="string" required>
+  The native model ID for the provider. When `provider` is set, this value is forwarded as-is. When `provider` is omitted, use the `provider/model` format (e.g. `openai/gpt-5.4`).
+</ParamField>
+
+<ParamField body="api_keys" type="string[]">
+  One or more API keys. Multiple keys enable per-request rotation for load balancing. Not required for local providers such as Ollama, LM Studio, and vLLM.
+</ParamField>
+
+<ParamField body="api_base" type="string">
+  Override the default API endpoint URL. Required for Azure OpenAI, self-hosted endpoints, and some proxy setups.
+</ParamField>
+
+<ParamField body="fallbacks" type="string[]">
+  Fallback model names to try automatically on HTTP 429, quota errors, or timeouts. References other `model_name` values in your list.
+</ParamField>
+
+<ParamField body="request_timeout" type="integer">
+  Request timeout in seconds. Defaults to 120 if omitted or set to `0` or less.
+</ParamField>
+
+<ParamField body="thinking_level" type="string">
+  Extended thinking level for supported models. Accepts `off`, `low`, `medium`, `high`, `xhigh`, or `adaptive`.
+</ParamField>
+
+<ParamField body="rpm" type="integer">
+  Per-minute request rate limit for this model entry.
+</ParamField>
+
+<ParamField body="enabled" type="boolean">
+  Whether this model entry is active. Defaults to `true`.
+</ParamField>
+
+### Provider and model resolution
+
+Operator resolves the runtime provider and model ID using these rules:
+
+| Config | Resolved provider | Model sent upstream |
+|--------|------------------|---------------------|
+| `"provider": "openai", "model": "gpt-5.4"` | `openai` | `gpt-5.4` |
+| `"model": "openai/gpt-5.4"` | `openai` | `gpt-5.4` |
+| `"provider": "openrouter", "model": "openai/gpt-5.4"` | `openrouter` | `openai/gpt-5.4` |
+| `"model": "openrouter/openai/gpt-5.4"` | `openrouter` | `openai/gpt-5.4` |
+
+<Note>
+  The explicit `provider` + `model` form is preferred. The legacy single-field `provider/model` form is still supported for backwards compatibility.
+</Note>
+
+## Basic configuration
+
+```json config.json
+{
+  "model_list": [
+    {
+      "model_name": "gpt-4o",
+      "provider": "openai",
+      "model": "gpt-4o",
+      "api_keys": ["sk-your-key"]
+    },
+    {
+      "model_name": "claude-sonnet-4.6",
+      "provider": "anthropic",
+      "model": "claude-sonnet-4.6",
+      "api_keys": ["sk-ant-your-key"]
+    },
+    {
+      "model_name": "local-llama",
+      "provider": "ollama",
+      "model": "llama3.1:8b",
+      "api_base": "http://localhost:11434/v1"
+    }
+  ],
+  "agents": {
+    "defaults": {
+      "model_name": "gpt-4o"
+    }
+  }
+}
+```
+
+## Protocol families
+
+Operator routes model requests through one of four protocol families. Most providers use the OpenAI-compatible protocol, which means adding a new endpoint is usually just a matter of setting `api_base` and `api_keys`.
+
+| Protocol | Providers | Notes |
+|----------|-----------|-------|
+| **OpenAI-compatible** | OpenAI, Groq, DeepSeek, Ollama, vLLM, Zhipu, OpenRouter, and most others | Uses `/v1/chat/completions` |
+| **Gemini native** | Google Gemini | Uses `models/*:generateContent` and streaming endpoint |
+| **Anthropic native** | Anthropic (`anthropic` provider) | Uses OpenAI-compatible format via `/v1/chat/completions` |
+| **Anthropic messages** | Anthropic (`anthropic-messages` provider) | Uses Anthropic's native `/v1/messages` endpoint |
+
+<Tip>
+  Use `anthropic-messages` instead of `anthropic` when connecting to third-party proxies that only support Anthropic's native format, or when the `anthropic` protocol returns 404 errors.
+</Tip>
+
+## Configuring top providers
+
+<Tabs>
+  <Tab title="OpenAI">
+    ```json config.json
+    {
+      "model_name": "gpt-5.4",
+      "provider": "openai",
+      "model": "gpt-5.4",
+      "api_keys": ["sk-..."]
+    }
+    ```
+
+    Get your API key at [platform.openai.com](https://platform.openai.com/api-keys).
+  </Tab>
+  <Tab title="Anthropic">
+    ```json config.json
+    {
+      "model_name": "claude-sonnet-4.6",
+      "provider": "anthropic",
+      "model": "claude-sonnet-4.6",
+      "api_keys": ["sk-ant-your-key"]
+    }
+    ```
+
+    Get your API key at [console.anthropic.com](https://console.anthropic.com/settings/keys). You can also run `operator auth login --provider anthropic` to paste the token interactively.
+  </Tab>
+  <Tab title="Gemini">
+    ```json config.json
+    {
+      "model_name": "gemini-flash",
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "api_keys": ["your-gemini-key"]
+    }
+    ```
+
+    Get your API key at [aistudio.google.com](https://aistudio.google.com/apikey).
+  </Tab>
+  <Tab title="DeepSeek">
+    ```json config.json
+    {
+      "model_name": "deepseek-chat",
+      "provider": "deepseek",
+      "model": "deepseek-chat",
+      "api_keys": ["sk-..."]
+    }
+    ```
+
+    Get your API key at [platform.deepseek.com](https://platform.deepseek.com/api_keys).
+  </Tab>
+  <Tab title="OpenRouter">
+    ```json config.json
+    {
+      "model_name": "my-model",
+      "provider": "openrouter",
+      "model": "openai/gpt-5.4",
+      "api_keys": ["sk-or-v1-..."]
+    }
+    ```
+
+    OpenRouter gives you access to hundreds of models through one API key. Get your key at [openrouter.ai/keys](https://openrouter.ai/keys).
+  </Tab>
+</Tabs>
+
+## Local models
+
+Local providers do not require an API key. The `api_base` field points to your running server.
+
+<Tabs>
+  <Tab title="Ollama">
+    ```json config.json
+    {
+      "model_name": "llama3",
+      "provider": "ollama",
+      "model": "llama3"
+    }
+    ```
+
+    The default `api_base` is `http://localhost:11434/v1`. Override it if your Ollama instance runs on a different host or port.
+  </Tab>
+  <Tab title="vLLM">
+    ```json config.json
+    {
+      "model_name": "local-vllm",
+      "provider": "vllm",
+      "model": "your-model",
+      "api_base": "http://localhost:8000/v1"
+    }
+    ```
+  </Tab>
+  <Tab title="LM Studio">
+    ```json config.json
+    {
+      "model_name": "lmstudio-local",
+      "provider": "lmstudio",
+      "model": "openai/gpt-oss-20b"
+    }
+    ```
+
+    The default `api_base` is `http://localhost:1234/v1`. The API key is optional unless your LM Studio server has authentication enabled.
+  </Tab>
+  <Tab title="LiteLLM Proxy">
+    ```json config.json
+    {
+      "model_name": "lite-gpt4",
+      "provider": "litellm",
+      "model": "lite-gpt4",
+      "api_base": "http://localhost:4000/v1",
+      "api_keys": ["sk-..."]
+    }
+    ```
+
+    With the explicit `provider` form, `model` is forwarded unchanged. So `"provider": "litellm", "model": "openai/gpt-4o"` sends `openai/gpt-4o` to your proxy.
+  </Tab>
+</Tabs>
+
+## Load balancing with multiple API keys
+
+You can configure multiple entries that share the same `model_name`. Operator round-robins across them on each request.
+
+```json config.json
+{
+  "model_list": [
+    {
+      "model_name": "gpt-5.4",
+      "provider": "openai",
+      "model": "gpt-5.4",
+      "api_base": "https://api1.example.com/v1",
+      "api_keys": ["sk-key1"]
+    },
+    {
+      "model_name": "gpt-5.4",
+      "provider": "openai",
+      "model": "gpt-5.4",
+      "api_base": "https://api2.example.com/v1",
+      "api_keys": ["sk-key2"]
+    }
+  ]
+}
+```
+
+## Automatic failover
+
+Use `primary` and `fallbacks` in agent model settings to chain through candidates on retriable failures (HTTP 429, quota errors, timeouts). Operator applies per-candidate cooldown to avoid immediately retrying a recently failed target.
+
+```json config.json
+{
+  "model_list": [
+    {
+      "model_name": "qwen-main",
+      "provider": "openai",
+      "model": "qwen3.5:cloud",
+      "api_base": "https://api.example.com/v1",
+      "api_keys": ["sk-main"]
+    },
+    {
+      "model_name": "deepseek-backup",
+      "provider": "deepseek",
+      "model": "deepseek-chat",
+      "api_keys": ["sk-backup-1"]
+    },
+    {
+      "model_name": "gemini-backup",
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "api_keys": ["sk-backup-2"]
+    }
+  ],
+  "agents": {
+    "defaults": {
+      "model": {
+        "primary": "qwen-main",
+        "fallbacks": ["deepseek-backup", "gemini-backup"]
+      }
+    }
+  }
+}
+```
+
+## AWS Bedrock
+
+AWS Bedrock support requires building Operator with the `bedrock` build tag.
+
+```bash
+go build -tags bedrock ./cmd/...
+```
+
+Set `api_base` to your AWS region (e.g. `us-east-1`) for automatic endpoint resolution. If you provide a full endpoint URL, also set the `AWS_REGION` environment variable.
+
+```json config.json
+{
+  "model_name": "bedrock-claude",
+  "provider": "bedrock",
+  "model": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+  "api_base": "us-east-1"
+}
+```
+
+## Storing secrets safely with `.security.yml`
+
+Operator automatically moves sensitive values into a separate `.security.yml` file in your config directory when you run `operator onboard` or when an existing config is migrated. This keeps API keys out of your main `config.json`.
+
+To edit secrets manually, open `~/.operator/.security.yml`. Do not commit this file to version control.
+
+<Warning>
+  Older `providers` config blocks (V0/V1 format) are automatically migrated to `model_list` on first run. The legacy `providers` field was removed in V2.
+</Warning>
+
+## All supported providers
+
+| Provider | `provider` value | Protocol | API key required | Notes |
+|----------|-----------------|----------|-----------------|-------|
+| OpenAI | `openai` | OpenAI | Yes | GPT-5.4, GPT-4o, o3, and more |
+| Anthropic | `anthropic` | Anthropic | Yes | Claude Opus 4.6, Sonnet 4.6, and more |
+| Anthropic (native) | `anthropic-messages` | Anthropic messages | Yes | Use for proxies requiring `/v1/messages` |
+| Google Gemini | `gemini` | Gemini native | Yes | Gemini 2.5 Pro, 3 Flash, and more |
+| OpenRouter | `openrouter` | OpenAI | Yes | Unified access to hundreds of models |
+| DeepSeek | `deepseek` | OpenAI | Yes | DeepSeek-V3, DeepSeek-R1 |
+| Groq | `groq` | OpenAI | Yes | Fast inference; also supports Whisper voice transcription |
+| Zhipu AI (GLM) | `zhipu` | OpenAI | Yes | GLM model family |
+| Z.AI Coding Plan | `openai` + custom `api_base` | OpenAI | Yes | Same key as Zhipu, separate billing |
+| VolcEngine (Doubao) | `volcengine` | OpenAI | Yes | Doubao and Ark models |
+| Qwen | `qwen` | OpenAI | Yes | Tongyi Qwen model family |
+| Moonshot (Kimi) | `moonshot` | OpenAI | Yes | Kimi models |
+| Minimax | `minimax` | OpenAI | Yes | MiniMax models |
+| Mistral | `mistral` | OpenAI | Yes | Mistral and Codestral |
+| NVIDIA NIM | `nvidia` | OpenAI | Yes | NVIDIA-hosted models |
+| Cerebras | `cerebras` | OpenAI | Yes | Fast inference |
+| Venice AI | `venice` | OpenAI | Yes | Venice AI models |
+| Vivgrid | `vivgrid` | OpenAI | Yes | Vivgrid models |
+| LongCat | `longcat` | OpenAI | Yes | Up to 5M free tokens/day |
+| ModelScope | `modelscope` | OpenAI | Yes | Qwen, GLM, DeepSeek, and more |
+| Xiaomi MiMo | `mimo` | OpenAI | Yes | MiMo models |
+| BytePlus | `byteplus` | OpenAI | Yes | Southeast Asia region |
+| 神算云 | `shengsuanyun` | OpenAI | Yes | Chinese inference provider |
+| Avian | `avian` | OpenAI | Yes | Avian AI models |
+| Novita AI | `novita` | OpenAI | Yes | Open model hosting |
+| Ollama | `ollama` | OpenAI | No | Local models |
+| LM Studio | `lmstudio` | OpenAI | Optional | Local server at `localhost:1234` |
+| vLLM | `vllm` | OpenAI | No | OpenAI-compatible local deployment |
+| LiteLLM Proxy | `litellm` | OpenAI | Varies | Proxy for many providers |
+| Azure OpenAI | `azure` | Azure | Yes | Azure deployment |
+| GitHub Copilot | `github-copilot` | gRPC | OAuth | Device code login |
+| Antigravity | `antigravity` | Custom | OAuth | Google Cloud AI |
+| AWS Bedrock | `bedrock` | AWS | AWS credentials | Requires `-tags bedrock` build |

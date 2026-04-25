@@ -1,0 +1,134 @@
+---
+title: "Tools configuration: web search, exec, and file access"
+description: "Configure Operator OS tools: web search engines, exec security, read_file mode, and sensitive data filtering to keep credentials out of LLM context."
+---
+
+Operator OS agents have access to built-in tools for web search, file operations, command execution, scheduling, and more. All tool settings live under the `tools` key in `config.json`.
+
+## Web search
+
+Operator supports multiple search engines. DuckDuckGo is enabled by default with no API key required.
+
+```json
+{
+  "tools": {
+    "web": {
+      "duckduckgo": {
+        "enabled": true,
+        "max_results": 5
+      },
+      "brave": {
+        "enabled": false,
+        "api_keys": ["BSA-your-brave-key"],
+        "max_results": 10
+      },
+      "tavily": {
+        "enabled": false,
+        "api_keys": ["tvly-your-key"],
+        "max_results": 5
+      }
+    }
+  }
+}
+```
+
+### Available search engines
+
+| Engine | API Key | Free tier | Notes |
+|--------|---------|-----------|-------|
+| DuckDuckGo | Not needed | Unlimited | Built-in fallback |
+| Brave Search | Required | 2000 queries/month | Privacy-focused |
+| Tavily | Required | 1000 queries/month | Built for AI workflows |
+| Perplexity | Required | Paid | AI-powered search |
+| Baidu Search | Required | 1000 queries/day | China-optimized |
+| SearXNG | Not needed | Self-hosted | Open metasearch |
+| GLM Search | Required | Varies | Zhipu web search |
+
+### Web fetcher
+
+```json
+{
+  "tools": {
+    "web": {
+      "fetch_limit_bytes": 10485760,
+      "format": "plaintext"
+    }
+  }
+}
+```
+
+<ParamField path="fetch_limit_bytes" type="integer">
+  Maximum webpage payload in bytes. Default: `10485760` (10 MB).
+</ParamField>
+
+<ParamField path="format" type="string">
+  Output format: `plaintext` or `markdown`. Default: `plaintext`.
+</ParamField>
+
+## read_file mode
+
+The `read_file` tool has two implementations. Select one with `tools.read_file.mode`.
+
+<Tabs>
+  <Tab title="bytes mode (default)">
+    Optimized for arbitrary and binary files with byte-range pagination.
+
+    ```json
+    {
+      "tools": {
+        "read_file": {
+          "enabled": true,
+          "mode": "bytes",
+          "max_read_file_size": 65536
+        }
+      }
+    }
+    ```
+
+    Parameters: `path`, `offset` (byte offset), `length` (max bytes to read).
+  </Tab>
+  <Tab title="lines mode">
+    Text-oriented, optimized for source files, markdown, and logs.
+
+    ```json
+    {
+      "tools": {
+        "read_file": {
+          "enabled": true,
+          "mode": "lines",
+          "max_read_file_size": 65536
+        }
+      }
+    }
+    ```
+
+    Parameters: `path`, `start_line` (1-indexed), `max_lines`.
+  </Tab>
+</Tabs>
+
+## Sensitive data filtering
+
+Operator filters API keys and tokens from tool results before they reach the LLM.
+
+```json
+{
+  "tools": {
+    "filter_sensitive_data": true,
+    "filter_min_length": 8
+  }
+}
+```
+
+## Chat slash commands
+
+Once tools are configured, use these commands from any chat channel:
+
+| Command | Description |
+|---------|-------------|
+| `/list skills` | Show installed skills available to the agent |
+| `/list mcp` | Show configured MCP servers with status |
+| `/show mcp <server>` | Show tools exposed by an MCP server |
+| `/use <skill> <message>` | Force a specific skill for one request |
+| `/use <skill>` | Arm a skill for your next message |
+| `/use clear` | Cancel a pending skill override |
+| `/btw <question>` | Ask a side question without changing session history |

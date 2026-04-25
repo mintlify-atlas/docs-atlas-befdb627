@@ -1,0 +1,647 @@
+---
+title: "config.json schema — all Operator OS configuration fields"
+description: "Every field in Operator OS config.json: model_list, agents, session, channel_list, tools, heartbeat, gateway, and hooks — with types, defaults, and examples."
+---
+
+Operator OS reads its configuration from `~/.operator/config.json` by default. Set `OPERATOR_CONFIG` to use a different path.
+
+Run `operator onboard` to generate a starter file. The complete example is available at `config/config.example.json` in the repository.
+
+<Note>
+Sensitive values (API keys, tokens) are automatically migrated to `.security.yml` on newer installations. For manual edits to secrets, see `docs/security/security_configuration.md`.
+</Note>
+
+---
+
+## model_list
+
+An array of model provider entries. Each entry maps a logical `model_name` (used throughout config and CLI) to a provider-specific model identifier.
+
+```json
+{
+  "model_list": [
+    {
+      "model_name": "gpt-5.4",
+      "model": "openai/gpt-5.4",
+      "api_key": "sk-your-openai-key",
+      "api_base": "https://api.openai.com/v1"
+    },
+    {
+      "model_name": "claude-sonnet-4.6",
+      "model": "anthropic/claude-sonnet-4.6",
+      "api_key": "sk-ant-your-key",
+      "api_base": "https://api.anthropic.com/v1",
+      "thinking_level": "high"
+    }
+  ]
+}
+```
+
+<ParamField path="model_list[].model_name" type="string" required>
+  Logical name used to reference this entry in `agents.defaults.model_name`, dispatch rules, and the CLI.
+</ParamField>
+
+<ParamField path="model_list[].model" type="string" required>
+  Provider-specific model identifier in `protocol/model` format, for example `openai/gpt-5.4` or `anthropic/claude-sonnet-4.6`.
+</ParamField>
+
+<ParamField path="model_list[].api_key" type="string">
+  API key for the provider. Not required for local providers such as `ollama/` or `vllm/`.
+</ParamField>
+
+<ParamField path="model_list[].api_base" type="string">
+  Base URL for the provider API. Required for local deployments and Azure. For AWS Bedrock, set this to a region string such as `us-east-1`.
+</ParamField>
+
+<ParamField path="model_list[].auth_method" type="string">
+  Authentication method. Use `oauth` for providers that require OAuth (e.g. Antigravity/Google Cloud AI).
+</ParamField>
+
+<ParamField path="model_list[].thinking_level" type="string">
+  Extended thinking level for Anthropic models. Accepted values: `low`, `medium`, `high`.
+</ParamField>
+
+<Note>
+Duplicate `model_name` entries are used for load balancing. Operator distributes requests across all entries sharing the same name.
+</Note>
+
+---
+
+## agents
+
+### agents.defaults
+
+Default settings applied to all agents unless overridden at the agent level.
+
+<ParamField path="agents.defaults.model_name" type="string" default="gpt-5.4">
+  Logical model name (from `model_list`) used for all agent turns.
+</ParamField>
+
+<ParamField path="agents.defaults.workspace" type="string" default="~/.operator/workspace">
+  Path to the agent's working directory. Used for file operations and SKILL.md loading.
+</ParamField>
+
+<ParamField path="agents.defaults.restrict_to_workspace" type="boolean" default="true">
+  When `true`, file read and write operations are sandboxed to the workspace directory.
+</ParamField>
+
+<ParamField path="agents.defaults.max_tokens" type="number" default="8192">
+  Maximum tokens in each LLM response.
+</ParamField>
+
+<ParamField path="agents.defaults.context_window" type="number" default="131072">
+  Maximum total tokens passed to the LLM per turn, including history.
+</ParamField>
+
+<ParamField path="agents.defaults.temperature" type="number" default="0.7">
+  LLM sampling temperature.
+</ParamField>
+
+<ParamField path="agents.defaults.max_tool_iterations" type="number" default="20">
+  Maximum tool-call cycles per turn before the loop is terminated.
+</ParamField>
+
+<ParamField path="agents.defaults.summarize_message_threshold" type="number" default="20">
+  Number of messages in history before automatic summarization is triggered.
+</ParamField>
+
+<ParamField path="agents.defaults.summarize_token_percent" type="number" default="75">
+  Percentage of `context_window` consumed before automatic summarization is triggered.
+</ParamField>
+
+<ParamField path="agents.defaults.split_on_marker" type="boolean" default="false">
+  When `true`, the agent splits long responses at a designated marker before sending to the channel.
+</ParamField>
+
+<ParamField path="agents.defaults.tool_feedback.enabled" type="boolean" default="false">
+  Send tool-call feedback messages to the channel during execution.
+</ParamField>
+
+<ParamField path="agents.defaults.tool_feedback.max_args_length" type="number" default="300">
+  Maximum length of tool argument display in feedback messages.
+</ParamField>
+
+<ParamField path="agents.defaults.tool_feedback.separate_messages" type="boolean" default="false">
+  Send each tool feedback as a separate channel message rather than updating in place.
+</ParamField>
+
+### agents.list
+
+An array of named agent definitions. Each entry can override any field from `agents.defaults`.
+
+```json
+{
+  "agents": {
+    "list": [
+      {
+        "id": "support",
+        "default": true,
+        "model_name": "gpt-5.4"
+      }
+    ]
+  }
+}
+```
+
+<ParamField path="agents.list[].id" type="string" required>
+  Unique agent identifier. Referenced by dispatch rules and routing config.
+</ParamField>
+
+<ParamField path="agents.list[].default" type="boolean">
+  Mark this agent as the default. Used when no dispatch rule matches.
+</ParamField>
+
+### agents.dispatch.rules
+
+An ordered list of routing rules. The first matching rule wins; all selector fields in a rule must match.
+
+```json
+{
+  "agents": {
+    "dispatch": {
+      "rules": [
+        {
+          "name": "support-group",
+          "agent": "support",
+          "when": {
+            "channel": "telegram",
+            "chat": "group:-100123"
+          }
+        }
+      ]
+    }
+  }
+}
+```
+
+<ParamField path="agents.dispatch.rules[].name" type="string">
+  Human-readable label for the rule.
+</ParamField>
+
+<ParamField path="agents.dispatch.rules[].agent" type="string" required>
+  Target agent ID.
+</ParamField>
+
+<ParamField path="agents.dispatch.rules[].when.channel" type="string">
+  Match on channel name (lowercased), e.g. `telegram`, `slack`.
+</ParamField>
+
+<ParamField path="agents.dispatch.rules[].when.chat" type="string">
+  Match on chat in `<chat_type>:<chat_id>` format, e.g. `group:-100123`.
+</ParamField>
+
+<ParamField path="agents.dispatch.rules[].when.space" type="string">
+  Match on space in `<space_type>:<space_id>` format.
+</ParamField>
+
+<ParamField path="agents.dispatch.rules[].when.sender" type="string">
+  Match on canonical sender ID (lowercased).
+</ParamField>
+
+<ParamField path="agents.dispatch.rules[].when.mentioned" type="boolean">
+  Match when the bot is mentioned in a group message.
+</ParamField>
+
+<ParamField path="agents.dispatch.rules[].session_dimensions" type="string[]">
+  Override session isolation dimensions for this rule. Valid values: `space`, `chat`, `topic`, `sender`.
+</ParamField>
+
+---
+
+## session
+
+```json
+{
+  "session": {
+    "dimensions": ["chat"]
+  }
+}
+```
+
+<ParamField path="session.dimensions" type="string[]" default='["chat"]'>
+  Default session isolation dimensions. Valid values: `space`, `chat`, `topic`, `sender`. One conversation per unique combination of dimension values.
+</ParamField>
+
+---
+
+## channels
+
+Each key under `channels` configures one messaging integration. All share a common `enabled` flag and `allow_from` list.
+
+<ParamField path="channels.<name>.enabled" type="boolean" default="false">
+  Enable or disable this channel adapter.
+</ParamField>
+
+<ParamField path="channels.<name>.allow_from" type="string[]">
+  Allowlist of user or chat IDs permitted to interact with the agent on this channel.
+</ParamField>
+
+<ParamField path="channels.<name>.reasoning_channel_id" type="string">
+  Channel or chat ID where extended reasoning traces are published (optional).
+</ParamField>
+
+### Telegram
+
+<ParamField path="channels.telegram.token" type="string">
+  Telegram Bot API token.
+</ParamField>
+
+<ParamField path="channels.telegram.base_url" type="string">
+  Custom Telegram API base URL (for self-hosted instances).
+</ParamField>
+
+<ParamField path="channels.telegram.proxy" type="string">
+  HTTP proxy URL for Telegram API connections.
+</ParamField>
+
+<ParamField path="channels.telegram.use_markdown_v2" type="boolean" default="false">
+  Use MarkdownV2 formatting in outgoing messages.
+</ParamField>
+
+<ParamField path="channels.telegram.streaming.enabled" type="boolean" default="true">
+  Stream partial responses to Telegram as they are generated.
+</ParamField>
+
+### Discord
+
+<ParamField path="channels.discord.token" type="string">
+  Discord Bot token.
+</ParamField>
+
+<ParamField path="channels.discord.group_trigger.mention_only" type="boolean" default="false">
+  In servers, only respond when the bot is @mentioned.
+</ParamField>
+
+### Slack
+
+<ParamField path="channels.slack.bot_token" type="string">
+  Slack Bot User OAuth token (`xoxb-...`).
+</ParamField>
+
+<ParamField path="channels.slack.app_token" type="string">
+  Slack App-level token for Socket Mode (`xapp-...`).
+</ParamField>
+
+### Matrix
+
+<ParamField path="channels.matrix.homeserver" type="string">
+  Matrix homeserver URL.
+</ParamField>
+
+<ParamField path="channels.matrix.user_id" type="string">
+  Bot Matrix user ID, e.g. `@mybot:matrix.org`.
+</ParamField>
+
+<ParamField path="channels.matrix.access_token" type="string">
+  Matrix access token.
+</ParamField>
+
+<ParamField path="channels.matrix.join_on_invite" type="boolean" default="true">
+  Automatically join rooms when invited.
+</ParamField>
+
+<ParamField path="channels.matrix.crypto_passphrase" type="string">
+  Encryption pickle key for the crypto database.
+</ParamField>
+
+---
+
+## tools
+
+### Global path controls
+
+<ParamField path="tools.allow_read_paths" type="string[]">
+  Additional directories the agent may read from, outside the workspace. `null` means workspace only (when `restrict_to_workspace` is `true`).
+</ParamField>
+
+<ParamField path="tools.allow_write_paths" type="string[]">
+  Additional directories the agent may write to, outside the workspace.
+</ParamField>
+
+### tools.web
+
+<ParamField path="tools.web.enabled" type="boolean" default="true">
+  Enable the web search and fetch tool.
+</ParamField>
+
+<ParamField path="tools.web.prefer_native" type="boolean" default="true">
+  Prefer the native built-in search engine over external API providers when possible.
+</ParamField>
+
+<ParamField path="tools.web.fetch_limit_bytes" type="number" default="10485760">
+  Maximum response size for web fetch operations (10 MB default).
+</ParamField>
+
+<ParamField path="tools.web.format" type="string" default="plaintext">
+  Response format for fetched pages: `plaintext` or `html`.
+</ParamField>
+
+<ParamField path="tools.web.provider" type="string" default="auto">
+  Active search provider. `auto` selects the highest-priority enabled provider.
+</ParamField>
+
+<ParamField path="tools.web.brave.enabled" type="boolean" default="false">
+  Enable Brave Search.
+</ParamField>
+
+<ParamField path="tools.web.brave.api_key" type="string">
+  Brave Search API key.
+</ParamField>
+
+<ParamField path="tools.web.brave.max_results" type="number" default="5">
+  Maximum search results from Brave.
+</ParamField>
+
+<ParamField path="tools.web.tavily.enabled" type="boolean" default="false">
+  Enable Tavily search.
+</ParamField>
+
+<ParamField path="tools.web.tavily.api_key" type="string">
+  Tavily API key.
+</ParamField>
+
+<ParamField path="tools.web.duckduckgo.enabled" type="boolean" default="false">
+  Enable DuckDuckGo search. No API key required.
+</ParamField>
+
+<ParamField path="tools.web.perplexity.enabled" type="boolean" default="false">
+  Enable Perplexity search.
+</ParamField>
+
+<ParamField path="tools.web.perplexity.api_key" type="string">
+  Perplexity API key.
+</ParamField>
+
+<ParamField path="tools.web.searxng.enabled" type="boolean" default="false">
+  Enable SearXNG metasearch engine.
+</ParamField>
+
+<ParamField path="tools.web.searxng.base_url" type="string" default="http://localhost:8888">
+  URL of the SearXNG instance.
+</ParamField>
+
+<ParamField path="tools.web.glm_search.enabled" type="boolean" default="false">
+  Enable Zhipu GLM web search.
+</ParamField>
+
+<ParamField path="tools.web.baidu_search.enabled" type="boolean" default="false">
+  Enable Baidu Search (China-optimized).
+</ParamField>
+
+<ParamField path="tools.web.private_host_whitelist" type="string[]">
+  Hostnames or IP ranges that the web fetch tool may access even when they resolve to private/internal addresses.
+</ParamField>
+
+### tools.exec
+
+<ParamField path="tools.exec.enabled" type="boolean" default="true">
+  Enable shell command execution. Required for scheduled command jobs.
+</ParamField>
+
+<ParamField path="tools.exec.enable_deny_patterns" type="boolean" default="true">
+  Enforce built-in deny patterns for dangerous commands.
+</ParamField>
+
+<ParamField path="tools.exec.custom_deny_patterns" type="string[]">
+  Additional regex patterns to block in shell commands.
+</ParamField>
+
+<ParamField path="tools.exec.custom_allow_patterns" type="string[]">
+  Regex patterns to explicitly allow, overriding deny patterns.
+</ParamField>
+
+### tools.mcp
+
+<ParamField path="tools.mcp.enabled" type="boolean" default="false">
+  Enable MCP server support. Set automatically by `operator mcp add`.
+</ParamField>
+
+<ParamField path="tools.mcp.discovery.enabled" type="boolean" default="false">
+  Enable deferred tool discovery. When `true`, tools from deferred servers are hidden until the agent requests them.
+</ParamField>
+
+<ParamField path="tools.mcp.discovery.ttl" type="number" default="5">
+  Discovery cache TTL in minutes.
+</ParamField>
+
+<ParamField path="tools.mcp.discovery.max_search_results" type="number" default="5">
+  Maximum tools returned per discovery search.
+</ParamField>
+
+<ParamField path="tools.mcp.discovery.use_bm25" type="boolean" default="true">
+  Use BM25 ranking for tool discovery search.
+</ParamField>
+
+<ParamField path="tools.mcp.servers.<name>.enabled" type="boolean">
+  Enable or disable this MCP server.
+</ParamField>
+
+<ParamField path="tools.mcp.servers.<name>.type" type="string" default="stdio">
+  Transport type: `stdio`, `http`, or `sse`.
+</ParamField>
+
+<ParamField path="tools.mcp.servers.<name>.command" type="string">
+  Executable command for stdio servers.
+</ParamField>
+
+<ParamField path="tools.mcp.servers.<name>.args" type="string[]">
+  Arguments for the stdio command.
+</ParamField>
+
+<ParamField path="tools.mcp.servers.<name>.url" type="string">
+  URL for `http` or `sse` servers.
+</ParamField>
+
+<ParamField path="tools.mcp.servers.<name>.env" type="object">
+  Environment variables injected into the stdio server process.
+</ParamField>
+
+<ParamField path="tools.mcp.servers.<name>.env_file" type="string">
+  Path to an env file for the stdio server. Values stay outside `config.json`.
+</ParamField>
+
+<ParamField path="tools.mcp.servers.<name>.headers" type="object">
+  HTTP headers for `http` and `sse` servers.
+</ParamField>
+
+<ParamField path="tools.mcp.servers.<name>.deferred" type="boolean">
+  Override the global discovery setting for this server. `true` = hidden by default, `false` = always loaded.
+</ParamField>
+
+### tools.cron
+
+<ParamField path="tools.cron.enabled" type="boolean" default="true">
+  Enable the agent-facing cron tool. When `false`, the agent cannot create or manage jobs, but the CLI still reads the same store.
+</ParamField>
+
+<ParamField path="tools.cron.exec_timeout_minutes" type="number" default="5">
+  Timeout for scheduled command execution. Set `0` for no timeout.
+</ParamField>
+
+<ParamField path="tools.cron.allow_command" type="boolean" default="true">
+  Soft gate for command jobs. When `false`, command jobs still execute if the caller passes `command_confirm: true`.
+</ParamField>
+
+### tools.skills
+
+<ParamField path="tools.skills.enabled" type="boolean" default="true">
+  Enable the skills tool.
+</ParamField>
+
+<ParamField path="tools.skills.registries.clawhub.enabled" type="boolean" default="true">
+  Enable the ClawHub registry.
+</ParamField>
+
+<ParamField path="tools.skills.registries.clawhub.base_url" type="string" default="https://clawhub.ai">
+  ClawHub registry base URL.
+</ParamField>
+
+<ParamField path="tools.skills.registries.clawhub.auth_token" type="string">
+  ClawHub authentication token.
+</ParamField>
+
+<ParamField path="tools.skills.registries.github.enabled" type="boolean" default="true">
+  Enable the GitHub registry for skill installation.
+</ParamField>
+
+<ParamField path="tools.skills.registries.github.base_url" type="string" default="https://github.com">
+  GitHub base URL.
+</ParamField>
+
+<ParamField path="tools.skills.registries.github.auth_token" type="string">
+  GitHub personal access token (for private repos or higher rate limits).
+</ParamField>
+
+<ParamField path="tools.skills.registries.github.proxy" type="string">
+  HTTP proxy for GitHub requests.
+</ParamField>
+
+<ParamField path="tools.skills.max_concurrent_searches" type="number" default="2">
+  Maximum concurrent registry search requests.
+</ParamField>
+
+<ParamField path="tools.skills.search_cache.max_size" type="number" default="50">
+  Maximum cached skill search results.
+</ParamField>
+
+<ParamField path="tools.skills.search_cache.ttl_seconds" type="number" default="300">
+  Cache TTL for skill search results in seconds.
+</ParamField>
+
+### tools.read_file
+
+<ParamField path="tools.read_file.enabled" type="boolean" default="true">
+  Enable file read operations.
+</ParamField>
+
+<ParamField path="tools.read_file.mode" type="string" default="bytes">
+  Read mode: `bytes` or `text`.
+</ParamField>
+
+### Other tool flags
+
+The following tools are enabled/disabled with a single `enabled` field:
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `tools.write_file.enabled` | `true` | Write files. |
+| `tools.edit_file.enabled` | `true` | Edit files in place. |
+| `tools.append_file.enabled` | `true` | Append to files. |
+| `tools.list_dir.enabled` | `true` | List directory contents. |
+| `tools.web_fetch.enabled` | `true` | Fetch individual URLs. |
+| `tools.spawn.enabled` | `true` | Spawn async agent tasks. |
+| `tools.subagent.enabled` | `true` | Run sub-agent turns. |
+| `tools.message.enabled` | `true` | Send messages to channels. |
+| `tools.find_skills.enabled` | `true` | Search for skills. |
+| `tools.install_skill.enabled` | `true` | Install skills. |
+| `tools.send_tts.enabled` | `false` | Text-to-speech output. |
+| `tools.i2c.enabled` | `false` | I2C hardware access. |
+| `tools.spi.enabled` | `false` | SPI hardware access. |
+
+---
+
+## heartbeat
+
+```json
+{
+  "heartbeat": {
+    "enabled": true,
+    "interval": 30
+  }
+}
+```
+
+<ParamField path="heartbeat.enabled" type="boolean" default="true">
+  Enable the heartbeat signal.
+</ParamField>
+
+<ParamField path="heartbeat.interval" type="number" default="30">
+  Heartbeat interval in seconds.
+</ParamField>
+
+---
+
+## gateway
+
+```json
+{
+  "gateway": {
+    "host": "localhost",
+    "port": 18790,
+    "hot_reload": false,
+    "log_level": "fatal"
+  }
+}
+```
+
+<ParamField path="gateway.host" type="string" default="localhost">
+  Host address the Gateway listens on. Set to `0.0.0.0` for Docker, VMs, or remote access. Override with `OPERATOR_GATEWAY_HOST`.
+</ParamField>
+
+<ParamField path="gateway.port" type="number" default="18790">
+  Port for the Gateway HTTP server (used by webhook-based channels and the Standard channel).
+</ParamField>
+
+<ParamField path="gateway.hot_reload" type="boolean" default="false">
+  Reload configuration without restarting the Gateway process.
+</ParamField>
+
+<ParamField path="gateway.log_level" type="string" default="fatal">
+  Gateway log verbosity. Options: `debug`, `info`, `warn`, `error`, `fatal`. Override with `OPERATOR_LOG_LEVEL`.
+</ParamField>
+
+---
+
+## hooks
+
+```json
+{
+  "hooks": {
+    "enabled": true,
+    "defaults": {
+      "observer_timeout_ms": 500,
+      "interceptor_timeout_ms": 5000,
+      "approval_timeout_ms": 60000
+    },
+    "processes": {}
+  }
+}
+```
+
+<ParamField path="hooks.enabled" type="boolean" default="true">
+  Enable the hook system globally.
+</ParamField>
+
+<ParamField path="hooks.defaults.observer_timeout_ms" type="number" default="500">
+  Timeout for observer hooks in milliseconds.
+</ParamField>
+
+<ParamField path="hooks.defaults.interceptor_timeout_ms" type="number" default="5000">
+  Timeout for interceptor hooks in milliseconds.
+</ParamField>
+
+<ParamField path="hooks.defaults.approval_timeout_ms" type="number" default="60000">
+  Timeout for approval hooks in milliseconds.
+</ParamField>
+
+See [Hook protocol reference](/reference/hook-protocol) for the full process hook configuration schema and JSON-RPC protocol details.

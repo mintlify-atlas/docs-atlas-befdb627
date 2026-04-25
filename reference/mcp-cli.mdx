@@ -1,0 +1,292 @@
+---
+title: "operator mcp — manage MCP server configuration"
+description: "operator mcp add, list, show, test, edit, and remove — manage MCP server entries in config.json for stdio and HTTP transports, with env vars and auth headers."
+---
+
+The `operator mcp` command group manages MCP server entries under `tools.mcp.servers` in `config.json`. It is a **configuration manager**: it adds, updates, removes, and validates entries, but it does not keep servers running. The Gateway starts configured servers when MCP is enabled.
+
+<Note>
+`operator mcp add` automatically enables `tools.mcp.enabled`. Removing the last server with `operator mcp remove` disables it.
+</Note>
+
+## Where it writes
+
+The CLI updates:
+
+- `$OPERATOR_CONFIG` if set
+- otherwise `~/.operator/config.json`
+
+Writes are atomic, preserve 2-space JSON formatting, and validate the generated JSON before committing.
+
+---
+
+## Command summary
+
+| Command | Purpose |
+|---------|---------|
+| `operator mcp add <name> [flags] <cmd-or-url> [args]` | Add or update an MCP server entry. |
+| `operator mcp remove <name>` | Remove a server entry from config. |
+| `operator mcp list` | List configured MCP servers. |
+| `operator mcp list --status` | List servers and probe each for connectivity. |
+| `operator mcp show <name>` | Show full details and tools for one server. |
+| `operator mcp test <name>` | Test connectivity to one configured server. |
+| `operator mcp edit` | Open `config.json` in `$EDITOR`. |
+
+---
+
+## operator mcp add
+
+Add or update a server entry in `config.json`.
+
+```bash
+operator mcp add <name> [flags] <command-or-url> [args...]
+# or with explicit separator (recommended for stdio with flags in args)
+operator mcp add [flags] <name> -- <command> [args...]
+```
+
+### Flags
+
+<ParamField path="--env" type="string">
+  Add a stdio environment variable in `KEY=value` format. Repeatable. Values are saved inline in `config.json`. Use `--env-file` for secrets.
+</ParamField>
+
+<ParamField path="--env-file" type="string">
+  Attach an env file path to a stdio server. The file path is stored in `config.json`; secrets stay outside the main config.
+</ParamField>
+
+<ParamField path="--header" type="string">
+  Add an HTTP header in `Name: Value` or `Name=Value` format. Repeatable. Only valid for `http` and `sse` transports.
+</ParamField>
+
+<ParamField path="--transport" type="string" default="stdio">
+  Transport type: `stdio`, `http`, or `sse`.
+</ParamField>
+
+<ParamField path="--force" type="boolean">
+  Overwrite an existing entry without a confirmation prompt.
+</ParamField>
+
+<ParamField path="--deferred" type="boolean">
+  Mark the server as deferred: tools are hidden and discoverable on demand.
+</ParamField>
+
+<ParamField path="--no-deferred" type="boolean">
+  Mark the server as non-deferred: tools are always loaded into context.
+</ParamField>
+
+When neither `--deferred` nor `--no-deferred` is passed, the `deferred` field is omitted and the global `discovery.enabled` value applies at runtime.
+
+### Parsing rules
+
+- CLI flags can appear before the name, between the name and target, or after the URL for remote transports.
+- For `stdio`, use `-- <command> [args...]` when the command has arguments that look like Operator flags.
+- Without `--`, the first two non-flag tokens are treated as `<name>` and `<command-or-url>`.
+
+### Transport rules
+
+**stdio**
+- `<command-or-url>` is the executable command.
+- `[args...]` are stored in `args`.
+- `--env` and `--env-file` are supported.
+- `--header` is rejected.
+- Use `--` for unambiguous arg parsing.
+
+**http / sse**
+- `<command-or-url>` must be a valid URL.
+- Extra command args are rejected.
+- `--env` and `--env-file` are rejected.
+- `--header` is supported and stored in `headers`.
+
+### Examples
+
+<CodeGroup>
+
+```bash stdio server
+operator mcp add filesystem -- npx -y @modelcontextprotocol/server-filesystem /tmp
+```
+
+```bash stdio with env var
+operator mcp add github --env GITHUB_PERSONAL_ACCESS_TOKEN=ghp_xxx -- npx -y @modelcontextprotocol/server-github
+```
+
+```bash stdio with env file
+operator mcp add github --env-file .env.github -- npx -y @modelcontextprotocol/server-github
+```
+
+```bash remote HTTP server
+operator mcp add context7 --transport http https://mcp.context7.com/mcp
+```
+
+```bash remote HTTP with auth header
+operator mcp add apify "https://mcp.apify.com/" -t http --header "Authorization: Bearer TOKEN"
+```
+
+```bash stdio with explicit transport flag
+operator mcp add --transport stdio --env AIRTABLE_API_KEY=YOUR_KEY airtable -- npx -y airtable-mcp-server
+```
+
+```bash deferred server
+operator mcp add --deferred sqlite npx -y @modelcontextprotocol/server-sqlite --db ./mydb.db
+```
+
+</CodeGroup>
+
+### Resulting config (stdio example)
+
+The command:
+
+```bash
+operator mcp add sqlite npx -y @modelcontextprotocol/server-sqlite --db ./mydb.db
+```
+
+Produces:
+
+```json
+{
+  "tools": {
+    "mcp": {
+      "enabled": true,
+      "servers": {
+        "sqlite": {
+          "enabled": true,
+          "type": "stdio",
+          "command": "npx",
+          "args": ["-y", "@modelcontextprotocol/server-sqlite", "--db", "./mydb.db"]
+        }
+      }
+    }
+  }
+}
+```
+
+Adding `--deferred` adds `"deferred": true` to the server entry.
+
+### Validation
+
+- If `<name>` already exists, Operator prompts for confirmation. Use `--force` to skip.
+- If the command looks like a local path (`./server.py`, `/opt/mcp/server`), Operator checks the file exists and is executable (non-Windows).
+- If the target looks like `https://...` but transport is still `stdio`, Operator returns an explicit error.
+
+---
+
+## operator mcp remove
+
+Remove a named server entry from config.
+
+```bash
+operator mcp remove <name>
+```
+
+If the removed server was the last entry, `tools.mcp.enabled` is also set to `false`.
+
+---
+
+## operator mcp list
+
+List all configured MCP servers.
+
+```bash
+operator mcp list
+operator mcp list --status
+```
+
+On wide terminals, output renders as a styled box. On narrow terminals or non-TTY stdout, a plain ASCII table is used instead.
+
+| Column | Meaning |
+|--------|---------|
+| `Name` | Server key in `tools.mcp.servers`. |
+| `Type` | Effective transport: `stdio`, `http`, or `sse`. |
+| `Command` / `Target` | Command line (stdio) or URL (remote). |
+| `Status` | `enabled` / `disabled`; with `--status`: `ok (N tools)` or `error`. |
+| `Deferred` | `deferred` / `eager` when the per-server override is set; omitted otherwise. |
+
+With `--status`, Operator connects to each enabled server and reports tool count or error.
+
+---
+
+## operator mcp show
+
+Show full details and the complete tool list for one server.
+
+```bash
+operator mcp show <name>
+operator mcp show <name> --timeout 15s
+```
+
+Connects live to the server and prints:
+
+- Server metadata: name, transport, target, enabled state, deferred override, env var names, env file, header names.
+- Every exposed tool with name, description, and parameter details (name, type, required/optional, description).
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--timeout` | `10s` | Connection timeout. |
+
+<Tip>
+Use `operator mcp show` when you want to inspect tool definitions. Use `operator mcp test` when you only need a reachability check.
+</Tip>
+
+If the server is disabled in config, `mcp show` prints metadata only and skips tool discovery.
+
+---
+
+## operator mcp test
+
+Test connectivity to one configured server entry.
+
+```bash
+operator mcp test <name>
+```
+
+Connects to the server and prints the number of discovered tools on success.
+
+Useful when:
+
+- Verifying a newly added server before starting the Gateway.
+- Debugging one server without probing the entire list.
+- Validating a disabled entry's definition without enabling it.
+
+---
+
+## operator mcp edit
+
+Open `config.json` in `$EDITOR`.
+
+```bash
+operator mcp edit
+```
+
+Use this to configure MCP fields not exposed by `operator mcp add` (for example, custom `discovery` settings or per-server `deferred` overrides). If `$EDITOR` is not set, the command fails with an explicit error.
+
+---
+
+## Recommended workflow
+
+<Steps>
+  <Step title="Add the server">
+    ```bash
+    operator mcp add filesystem -- npx -y @modelcontextprotocol/server-filesystem /tmp
+    ```
+    Add `--deferred` if you want tools hidden by default.
+  </Step>
+  <Step title="Inspect the tools">
+    ```bash
+    operator mcp show filesystem
+    ```
+    Confirm the configuration and review the full tool list.
+  </Step>
+  <Step title="Check all servers">
+    ```bash
+    operator mcp list --status
+    ```
+    Verify connectivity across all configured servers.
+  </Step>
+  <Step title="Start the Gateway">
+    ```bash
+    operator gateway
+    ```
+    The configured MCP servers are loaded by the host.
+  </Step>
+</Steps>
+
+For advanced fields not exposed as CLI flags, run `operator mcp edit` after step 1 to fill them in before proceeding to step 2.

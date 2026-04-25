@@ -1,133 +1,109 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
-icon: 'star'
+title: "Operator OS: AI agents for edge and constrained hardware"
+description: "Operator OS runs autonomous AI agents under 10 MB RAM on any Linux device. Single Go binary for x86_64, ARM64, RISC-V. Supports 30+ providers and 18+ channels."
 ---
 
-## Setting up
+Operator OS is a lightweight, high-performance AI agent framework built for edge and resource-constrained environments. It ships as a single binary for x86_64, ARM64, and RISC-V — runs on a Raspberry Pi Zero, an old Android phone, or a cloud server with the same command.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Get your first agent running in minutes with WebUI, TUI, or CLI.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Installation" icon="download" href="/installation">
+    Download a prebuilt binary or build from source for your platform.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Providers & Models" icon="brain" href="/guides/providers-models">
+    Connect to 30+ AI providers including OpenAI, Anthropic, Gemini, and Ollama.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="Channels" icon="comments" href="/guides/channels">
+    Integrate with Telegram, Discord, Slack, WhatsApp, and 14 more platforms.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## Why Operator OS
 
-Everything you need to create world-class documentation.
+Most agent frameworks assume abundant CPU, memory, and infrastructure. Operator OS is designed for the opposite: devices that are cheap, small, remote, or always-on.
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
+<CardGroup cols={3}>
+  <Card title="Ultra-lightweight" icon="feather">
+    Under 10 MB memory footprint with cold starts under one second.
   </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
+  <Card title="Portable binary" icon="cube">
+    Single binary for x86_64, ARM64, and RISC-V. No runtime dependencies.
   </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
+  <Card title="Persistent memory" icon="database">
+    Structured long-term context survives restarts and reboots.
   </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
+  <Card title="30+ providers" icon="plug">
+    OpenAI, Anthropic, Gemini, Ollama, DeepSeek, and many more.
   </Card>
-</Columns>
+  <Card title="18+ channels" icon="satellite-dish">
+    Telegram, Discord, Slack, WhatsApp, Matrix, and more.
+  </Card>
+  <Card title="MCP support" icon="link">
+    Connect agents to external tools via Model Context Protocol.
+  </Card>
+</CardGroup>
 
-## Make your content agent ready
+## Get started
 
-Make your docs work for humans and AI agents alike.
+<Steps>
+  <Step title="Download or build Operator OS">
+    Grab a prebuilt binary from [operator.ws](https://operator.ws) for your platform, or [build from source](/installation#build-from-source).
+  </Step>
+  <Step title="Initialize your workspace">
+    ```bash
+    operator onboard
+    ```
+    This creates `~/.operator/config.json` and your workspace directory.
+  </Step>
+  <Step title="Configure a model provider">
+    Edit `~/.operator/config.json` and add your first model:
+    ```json
+    {
+      "model_list": [
+        {
+          "model_name": "gpt-4o",
+          "provider": "openai",
+          "model": "gpt-4o",
+          "api_keys": ["sk-your-openai-key"]
+        }
+      ],
+      "agents": {
+        "defaults": {
+          "model_name": "gpt-4o"
+        }
+      }
+    }
+    ```
+  </Step>
+  <Step title="Start chatting">
+    ```bash
+    # One-shot message
+    operator agent -m "What is the current date?"
 
-<Columns cols={2}>
-  <Card
-    title="Prompt component"
-    icon="robot"
-    href="/agent-ready/prompt"
-  >
-    Embed shareable AI prompts readers can copy or open in Cursor.
-  </Card>
-  <Card
-    title="Visibility"
-    icon="eye"
-    href="/agent-ready/visibility"
-  >
-    Show different content to humans and agents reading your docs.
-  </Card>
-  <Card
-    title="Contextual menu"
-    icon="bolt"
-    href="/agent-ready/contextual"
-  >
-    Give readers one-click access to Claude, ChatGPT, Cursor, and more.
-  </Card>
-  <Card
-    title="AI coding tools"
-    icon="wand-magic-sparkles"
-    href="/ai-tools/claude-code"
-  >
-    Set up Claude Code, Cursor, or Windsurf with Mintlify's skill.
-  </Card>
-</Columns>
+    # Interactive mode
+    operator agent
 
-## Need inspiration?
+    # Start the gateway for messaging integrations
+    operator gateway
+    ```
+  </Step>
+</Steps>
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+## Explore the docs
+
+<CardGroup cols={2}>
+  <Card title="Configuration reference" icon="sliders" href="/configuration/overview">
+    Learn about every config option: models, agents, channels, tools, and security.
+  </Card>
+  <Card title="Hooks & extensions" icon="code-branch" href="/advanced/hooks">
+    Intercept LLM calls, approve tool use, and inject custom tools via the hook system.
+  </Card>
+  <Card title="MCP servers" icon="server" href="/advanced/mcp">
+    Add external tools and data sources via Model Context Protocol.
+  </Card>
+  <Card title="CLI reference" icon="terminal" href="/reference/cli">
+    Full reference for every `operator` command and flag.
+  </Card>
+</CardGroup>

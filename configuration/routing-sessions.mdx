@@ -1,0 +1,117 @@
+---
+title: "Multi-agent routing and session isolation in Operator OS"
+description: "Configure multiple agents, dispatch rules, and session dimensions to route messages to the right agent with the right memory scope."
+---
+
+Operator OS supports multiple named agents, each with independent configuration. Routing rules dispatch inbound messages to the correct agent based on channel, chat, sender, and other context fields.
+
+## Defining agents
+
+```json
+{
+  "agents": {
+    "list": [
+      { "id": "main", "default": true },
+      { "id": "support" },
+      { "id": "sales" }
+    ]
+  }
+}
+```
+
+The agent with `"default": true` handles all messages that don't match any routing rule.
+
+## Dispatch rules
+
+Rules are evaluated top-to-bottom. The first matching rule wins.
+
+```json
+{
+  "agents": {
+    "dispatch": {
+      "rules": [
+        {
+          "name": "vip in support group",
+          "agent": "sales",
+          "when": {
+            "channel": "telegram",
+            "chat": "group:-1001234567890",
+            "sender": "12345"
+          },
+          "session_dimensions": ["chat", "sender"]
+        },
+        {
+          "name": "telegram support group",
+          "agent": "support",
+          "when": {
+            "channel": "telegram",
+            "chat": "group:-1001234567890"
+          },
+          "session_dimensions": ["chat"]
+        }
+      ]
+    }
+  }
+}
+```
+
+<Warning>
+Place more specific rules before broader ones. Once a rule matches, no further rules are evaluated.
+</Warning>
+
+### Supported match fields
+
+| Field | Example value | Description |
+|-------|---------------|-------------|
+| `channel` | `"telegram"` | Channel name |
+| `account` | `"mybot"` | Bot account identifier |
+| `space` | `"guild:123456"` | Server or workspace |
+| `chat` | `"group:-100123"` | Chat, group, or channel |
+| `topic` | `"topic:42"` | Thread or topic |
+| `sender` | `"12345"` | Normalized sender ID |
+| `mentioned` | `true` | Whether the bot was @mentioned |
+
+## Session dimensions
+
+Session dimensions control how much context is shared between conversations. The global default applies to all agents unless overridden per rule.
+
+```json
+{
+  "session": {
+    "dimensions": ["chat"]
+  }
+}
+```
+
+Common dimension combinations:
+
+| Dimensions | Behavior |
+|------------|----------|
+| `["chat"]` | All users in a chat share one session |
+| `["chat", "sender"]` | Each user in a chat has their own session |
+| `["channel"]` | All chats on a channel share one session |
+| `["sender"]` | A user shares one session across all chats |
+
+Use `session_dimensions` on an individual rule to override the global default for matched messages.
+
+## Per-agent model and settings
+
+Each agent in `agents.list` can specify its own model and defaults:
+
+```json
+{
+  "agents": {
+    "list": [
+      {
+        "id": "main",
+        "default": true,
+        "model_name": "gpt-4o"
+      },
+      {
+        "id": "support",
+        "model_name": "claude-sonnet-4.6"
+      }
+    ]
+  }
+}
+```

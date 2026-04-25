@@ -1,0 +1,220 @@
+---
+title: "Troubleshoot common Operator OS issues"
+description: "Diagnose and fix common Operator OS problems: agent startup failures, channel connection issues, model errors, memory problems, and exec tool errors."
+---
+
+This page covers the most common runtime problems encountered with Operator OS and how to resolve them. Each section targets a specific failure category with the error messages you are likely to see, their root causes, and the steps to fix them.
+
+## Gateway startup issues
+
+<AccordionGroup>
+  <Accordion title="Gateway fails to start or exits immediately">
+    **Cause:** Missing or malformed `config.json`, an unsupported config schema version, or a port already in use.
+
+    **Fix:**
+
+    1. Confirm `~/.operator/config.json` exists and is valid JSON.
+    2. Check the `version` field. Operator auto-migrates V0, V1, and V2 configs on first load. If the version field contains a value higher than the current supported version, restore from the dated backup:
+       ```bash
+       cp ~/.operator/config.json.20260413.bak ~/.operator/config.json
+       ```
+    3. If the gateway port is occupied, identify and stop the conflicting process, or configure a different port in `config.json`.
+  </Accordion>
+
+  <Accordion title="Config not upgrading to the latest version">
+    **Cause:** `CurrentVersion` may not be incremented in the binary you are running, or the migration logic is not being reached.
+
+    **Fix:**
+
+    - Verify you are running the latest Operator release.
+    - Check that `Migrate()` is triggered via `LoadConfig()`.
+    - Inspect logs for migration errors (see [Log level debugging](#log-level-debugging) below).
+  </Accordion>
+</AccordionGroup>
+
+## Channel connection failures
+
+<AccordionGroup>
+  <Accordion title="Discord channel not receiving messages">
+    **Cause:** The `mention_only` field was removed in V2. It must now be set under `group_trigger.mention_only`.
+
+    **Fix:** Update your channel config:
+
+    ```json
+    {
+      "channels": {
+        "discord": {
+          "group_trigger": {
+            "mention_only": true
+          }
+        }
+      }
+    }
+    ```
+  </Accordion>
+
+  <Accordion title="OneBot channel ignoring prefix triggers">
+    **Cause:** `group_trigger_prefix` was removed in V2. Prefixes must now be listed under `group_trigger.prefixes`.
+
+    **Fix:**
+
+    ```json
+    {
+      "channels": {
+        "onebot": {
+          "group_trigger": {
+            "prefixes": ["/", "!"]
+          }
+        }
+      }
+    }
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Model and provider errors
+
+<AccordionGroup>
+  <Accordion title='"model not found in model_list" or "free is not a valid model ID"'>
+    **Symptom:** You see one of:
+
+    - `Error creating provider: model "openrouter/free" not found in model_list`
+    - OpenRouter returns HTTP 400: `"free is not a valid model ID"`
+
+    **Cause:** Operator resolves providers in two steps. When `provider` is omitted, Operator treats the first `/` segment in `model` as the provider and sends the remainder as the runtime model ID. Setting `"model": "free"` with no provider means no OpenRouter provider is selected and `free` is not a valid standalone model route.
+
+    **Fix:** Use an explicit `provider` field in your `model_list` entry:
+
+    ```json
+    {
+      "model_list": [
+        {
+          "model_name": "openrouter-free",
+          "provider": "openrouter",
+          "model": "free",
+          "api_keys": ["sk-or-v1-YOUR_OPENROUTER_KEY"],
+          "api_base": "https://openrouter.ai/api/v1"
+        }
+      ],
+      "agents": {
+        "defaults": {
+          "model_name": "openrouter-free"
+        }
+      }
+    }
+    ```
+
+    Valid `model` values for OpenRouter free-tier: `"free"`, `"google/gemini-2.0-flash-exp:free"`, `"meta-llama/llama-3.1-8b-instruct:free"`.
+
+    Get your API key at [openrouter.ai/keys](https://openrouter.ai/keys).
+  </Accordion>
+
+  <Accordion title='"model_name not found" when agent starts'>
+    **Cause:** The value of `agents.defaults.model_name` does not match any `model_name` in `model_list`.
+
+    **Fix:** Ensure the names match exactly (case-sensitive):
+
+    ```json
+    {
+      "model_list": [{ "model_name": "gpt4", ... }],
+      "agents": { "defaults": { "model_name": "gpt4" } }
+    }
+    ```
+  </Accordion>
+
+  <Accordion title='"unknown provider" error'>
+    **Symptom:** `unknown provider "xxx" in model "xxx/model-name"`
+
+    **Cause:** The provider segment extracted from the legacy `provider/model` string is not a supported provider identifier.
+
+    **Fix:** Switch to the explicit format instead of relying on the legacy slash-separated form:
+
+    ```json
+    { "provider": "openai", "model": "gpt-5.4" }
+    ```
+  </Accordion>
+
+  <Accordion title='"api_key or api_base is required" error'>
+    **Cause:** HTTP-based providers require authentication credentials. The singular `api_key` field was removed in V2; only `api_keys` (array) is accepted.
+
+    **Fix:** Add `api_keys` to the relevant `model_list` entry:
+
+    ```json
+    {
+      "model_name": "my-model",
+      "provider": "openai",
+      "model": "gpt-5.4",
+      "api_keys": ["sk-your-key"],
+      "api_base": "https://api.openai.com/v1"
+    }
+    ```
+
+    Alternatively, store keys in `.security.yml` to keep them out of `config.json`:
+
+    ```yaml
+    model_list:
+      my-model:
+        api_keys:
+          - "sk-your-key"
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Exec tool blocked errors
+
+<AccordionGroup>
+  <Accordion title="Command blocked: path outside working directory">
+    **Symptom:**
+
+    ```
+    [ERROR] tool: Tool execution failed
+    {tool=exec, error=Command blocked by safety guard (path outside working dir)}
+    ```
+
+    **Cause:** The exec tool's safety guard prevents commands that reference paths outside the current working directory.
+
+    **Fix:** Ensure the command operates within the working directory defined for the agent's session. If the task legitimately requires access to a different path, update the agent's working directory configuration rather than disabling the safety guard.
+  </Accordion>
+
+  <Accordion title="Command blocked: dangerous pattern detected">
+    **Symptom:**
+
+    ```
+    [ERROR] tool: Tool execution failed
+    {tool=exec, error=Command blocked by safety guard (dangerous pattern detected)}
+    ```
+
+    **Cause:** The command matches a pattern on the exec tool's blocklist (for example, recursive deletions, privilege escalation commands, or shell injection patterns).
+
+    **Fix:** Review the command being issued. Rewrite it to avoid the flagged pattern. If the operation is intentional and safe, consult the operator configuration to understand which patterns are configurable.
+  </Accordion>
+</AccordionGroup>
+
+## Memory and workspace issues
+
+<AccordionGroup>
+  <Accordion title="Workspace state lost between sessions">
+    **Cause:** Agent memory is not persisted across restarts by default. Workspace data may be stored in a temporary directory that is cleared on shutdown.
+
+    **Fix:** Configure a persistent workspace path for your agent and confirm the path survives process restarts. Check your agent's `workspace` configuration and verify the directory has appropriate write permissions.
+  </Accordion>
+
+  <Accordion title="Data loss after config migration">
+    **Cause:** A migration may have overwritten values with defaults, or a required field was not copied during the upgrade.
+
+    **Fix:** Restore from the auto-created backup:
+
+    ```bash
+    cp ~/.operator/config.json.20260413.bak ~/.operator/config.json
+    cp ~/.operator/.security.yml.20260413.bak ~/.operator/.security.yml
+    ```
+
+    Backups are created in the same directory as your config file with a date-stamped suffix (e.g., `config.json.YYYYMMDD.bak`).
+  </Accordion>
+</AccordionGroup>
+
+## Log level debugging
+
+<Tip>
+  Increase the log verbosity to get detailed output when diagnosing startup failures, migration errors, or channel connection issues. Run Operator with the `--log-level debug` flag or set `LOG_LEVEL=debug` in your environment before starting the process. Debug logs include provider resolution steps, migration decisions, and channel handshake details.
+</Tip>

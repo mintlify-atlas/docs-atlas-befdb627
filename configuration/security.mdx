@@ -1,0 +1,145 @@
+---
+title: "Security configuration and sandbox for Operator OS"
+description: "Store API keys in .security.yml, configure the workspace sandbox, control exec permissions, and protect sensitive data from reaching the LLM."
+---
+
+Operator OS separates sensitive credentials from your main configuration using a `.security.yml` file. The agent also runs in a workspace sandbox by default, restricting file and command access.
+
+## Separating secrets with .security.yml
+
+Store API keys, tokens, and secrets in `~/.operator/.security.yml` instead of `config.json`. Values from `.security.yml` take precedence over the same fields in `config.json`.
+
+<Steps>
+  <Step title="Create .security.yml">
+    ```yaml ~/.operator/.security.yml
+    model_list:
+      gpt-4o:
+        api_keys:
+          - "sk-proj-your-openai-key"
+      claude-sonnet-4.6:
+        api_keys:
+          - "sk-ant-your-anthropic-key"
+    channels:
+      telegram:
+        token: "your-telegram-bot-token"
+    web:
+      brave:
+        api_keys:
+          - "BSAyour-brave-api-key"
+    ```
+  </Step>
+  <Step title="Set file permissions">
+    ```bash
+    chmod 600 ~/.operator/.security.yml
+    ```
+  </Step>
+  <Step title="Remove secrets from config.json">
+    ```json
+    {
+      "model_list": [
+        {
+          "model_name": "gpt-4o",
+          "provider": "openai",
+          "model": "gpt-4o"
+        }
+      ]
+    }
+    ```
+    The `api_keys` field is loaded automatically from `.security.yml`.
+  </Step>
+</Steps>
+
+<Tip>
+Add `.security.yml` to `.gitignore` so you can safely version-control `config.json` without exposing credentials.
+</Tip>
+
+## Workspace sandbox
+
+By default, Operator restricts agent file and command access to the configured workspace directory.
+
+```json
+{
+  "agents": {
+    "defaults": {
+      "workspace": "~/.operator/workspace",
+      "restrict_to_workspace": true
+    }
+  }
+}
+```
+
+The following tools are sandboxed when `restrict_to_workspace` is `true`:
+
+| Tool | Function | Restriction |
+|------|----------|-------------|
+| `read_file` | Read files | Workspace only |
+| `write_file` | Write files | Workspace only |
+| `list_dir` | List directories | Workspace only |
+| `edit_file` | Edit files | Workspace only |
+| `append_file` | Append to files | Workspace only |
+| `exec` | Execute commands | Paths must be in workspace |
+
+<Warning>
+Setting `restrict_to_workspace: false` allows the agent to access any path on your system. Only do this in controlled environments.
+</Warning>
+
+To allow specific paths outside the workspace without disabling the sandbox entirely:
+
+```json
+{
+  "tools": {
+    "allow_read_paths": ["/data/reports"],
+    "allow_write_paths": ["/tmp/output"]
+  }
+}
+```
+
+## Exec security
+
+```json
+{
+  "tools": {
+    "exec": {
+      "allow_remote": false,
+      "enable_deny_patterns": true,
+      "custom_deny_patterns": [],
+      "custom_allow_patterns": []
+    }
+  }
+}
+```
+
+<ParamField path="allow_remote" type="boolean">
+  Allow the exec tool from remote channels (Telegram, Discord, etc.). Default: `false`.
+</ParamField>
+
+<ParamField path="enable_deny_patterns" type="boolean">
+  Enable dangerous command blocking. Default: `true`.
+</ParamField>
+
+<ParamField path="custom_deny_patterns" type="string[]">
+  Additional regex patterns to block.
+</ParamField>
+
+<ParamField path="custom_allow_patterns" type="string[]">
+  Patterns that bypass the deny list.
+</ParamField>
+
+Always-blocked commands (regardless of settings): `rm -rf`, `del /f`, `rmdir /s`, `format`, `mkfs`, `diskpart`, `dd if=`, writes to `/dev/sd*`, `shutdown`, `reboot`, `poweroff`, and fork bombs.
+
+<Note>
+Symlink protection is enabled by default — all file paths are resolved through `filepath.EvalSymlinks` before whitelist matching, preventing symlink escape attacks.
+</Note>
+
+## Sensitive data filtering
+
+Operator filters sensitive values from tool results before sending them to the LLM.
+
+```json
+{
+  "tools": {
+    "filter_sensitive_data": true,
+    "filter_min_length": 8
+  }
+}
+```

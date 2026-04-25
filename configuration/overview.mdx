@@ -1,0 +1,122 @@
+---
+title: "Operator OS configuration overview and workspace layout"
+description: "Configure Operator OS using config.json. Covers environment variables, workspace directory structure, agent defaults, heartbeat, and gateway log level."
+---
+
+Operator OS reads its configuration from `~/.operator/config.json`. You can override the config file path and data directory with environment variables, making it easy to run multiple instances or deploy in containers.
+
+## Environment variables
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `OPERATOR_CONFIG` | Path to the configuration file | `~/.operator/config.json` |
+| `OPERATOR_HOME` | Root directory for operator data | `~/.operator` |
+| `OPERATOR_LOG_LEVEL` | Gateway log verbosity (`debug`, `info`, `warn`, `error`, `fatal`) | `warn` |
+
+```bash
+# Use a specific config file
+OPERATOR_CONFIG=/etc/operator/production.json operator gateway
+
+# Store all data in /opt/operator
+OPERATOR_HOME=/opt/operator operator agent
+
+# Both together
+OPERATOR_HOME=/srv/operator OPERATOR_CONFIG=/srv/operator/main.json operator gateway
+```
+
+## Workspace layout
+
+Operator stores runtime data in your configured workspace (default: `~/.operator/workspace`):
+
+```
+~/.operator/workspace/
+├── sessions/        # Conversation history
+├── memory/          # Long-term memory (MEMORY.md)
+├── state/           # Persistent state
+├── cron/            # Scheduled jobs database
+├── skills/          # Custom skills
+├── AGENT.md         # Agent behavior guide
+├── HEARTBEAT.md     # Periodic task prompts (checked every 30 min)
+├── IDENTITY.md      # Agent identity
+├── SOUL.md          # Agent soul
+└── USER.md          # User preferences
+```
+
+<Note>
+Changes to `AGENT.md`, `SOUL.md`, `USER.md`, and `memory/MEMORY.md` are detected automatically at runtime. You do not need to restart the gateway after editing these files.
+</Note>
+
+## Agent defaults
+
+```json
+{
+  "agents": {
+    "defaults": {
+      "model_name": "gpt-4o",
+      "workspace": "~/.operator/workspace",
+      "restrict_to_workspace": true,
+      "max_tokens": 8192,
+      "temperature": 0.7,
+      "max_tool_iterations": 20,
+      "max_parallel_turns": 1
+    }
+  }
+}
+```
+
+<ParamField path="model_name" type="string" required>
+  The model to use by default. Must match a `model_name` in your `model_list`.
+</ParamField>
+
+<ParamField path="workspace" type="string">
+  Working directory for file and command tools. Default: `~/.operator/workspace`.
+</ParamField>
+
+<ParamField path="restrict_to_workspace" type="boolean">
+  Restrict file and command access to the workspace directory. Default: `true`.
+</ParamField>
+
+<ParamField path="max_tokens" type="integer">
+  Maximum tokens per LLM response. Default: `8192`.
+</ParamField>
+
+<ParamField path="max_tool_iterations" type="integer">
+  Maximum tool call loops per turn before the agent stops. Default: `20`.
+</ParamField>
+
+<ParamField path="max_parallel_turns" type="integer">
+  Concurrent message processing across sessions. `1` = sequential (default). Messages within the same session are always serialized.
+</ParamField>
+
+## Heartbeat
+
+The heartbeat runs periodic tasks from `HEARTBEAT.md` in your workspace.
+
+```json
+{
+  "heartbeat": {
+    "enabled": true,
+    "interval": 30
+  }
+}
+```
+
+<ParamField path="enabled" type="boolean">
+  Enable or disable the heartbeat. Default: `true`.
+</ParamField>
+
+<ParamField path="interval" type="integer">
+  Check interval in minutes. Minimum: `5`. Default: `30`.
+</ParamField>
+
+## Gateway log level
+
+```json
+{
+  "gateway": {
+    "log_level": "warn"
+  }
+}
+```
+
+Supported values: `debug`, `info`, `warn`, `error`, `fatal`. Override with `OPERATOR_LOG_LEVEL`.

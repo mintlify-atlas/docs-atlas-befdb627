@@ -1,0 +1,222 @@
+---
+title: "Migrate Operator OS configuration to a newer version"
+description: "Upgrade from legacy providers config to model_list format, migrate sensitive data to .security.yml, and run the built-in migration command."
+---
+
+Operator OS uses a versioned schema for `config.json`. As the configuration format evolves, each new version introduces structural improvements—such as the move from a vendor-centric `providers` block to the model-centric `model_list` array—while preserving backward compatibility through automatic migration. This page explains how to migrate your configuration manually or let Operator handle it on startup.
+
+## The `operator migrate` command
+
+Run the built-in migration command to upgrade your config file to the latest schema version without starting the full gateway:
+
+```bash
+operator migrate
+```
+
+The command reads your existing `config.json`, applies all pending migrations in order, creates a date-stamped backup of both `config.json` and `.security.yml` before writing, and saves the updated file. After it completes, your config will reflect the current version.
+
+<Note>
+  You do not need to run `operator migrate` manually. Operator applies all pending migrations automatically on startup. Use this command when you want to upgrade in isolation before deploying.
+</Note>
+
+## Auto-migration on startup
+
+When Operator loads `config.json`, it checks the `version` field and applies any pending migrations automatically:
+
+<Steps>
+  <Step title="Version detection">
+    Operator reads the `version` field. A missing or `0` value indicates a legacy (V0) config.
+  </Step>
+  <Step title="Backup">
+    Before any changes, Operator creates date-stamped backups:
+    - `~/.operator/config.json.YYYYMMDD.bak`
+    - `~/.operator/.security.yml.YYYYMMDD.bak` (if it exists)
+  </Step>
+  <Step title="Migration">
+    Migrations are applied incrementally: V0 → V2 → V3, and so on, up to the current version.
+  </Step>
+  <Step title="Save">
+    The updated config is written back to disk with the new `version` field value.
+  </Step>
+  <Step title="Start">
+    Operator continues starting normally with the migrated config.
+  </Step>
+</Steps>
+
+## Version history
+
+| Version | Key changes |
+|---------|-------------|
+| V0 | Legacy config — no `version` field |
+| V1 | Added `version` field; no structural changes |
+| V2 | Introduced `model_list`; deprecated `providers`; unified channel config fields (`mention_only` → `group_trigger.mention_only`, `group_trigger_prefix` → `group_trigger.prefixes`); `api_key` (singular) replaced by `api_keys` (array) |
+| V3 | Type-safe channel decoding; enhanced error logging; no structural schema changes |
+
+## Migration from `providers` to `model_list`
+
+The `providers` block was the original way to configure API credentials per vendor. The `model_list` format replaces it with a model-centric array that supports load balancing, per-model endpoints, and zero-code provider addition.
+
+### Before and after
+
+<CodeGroup>
+
+```json Before (legacy providers)
+{
+  "providers": {
+    "openai": {
+      "api_key": "sk-your-key"
+    }
+  },
+  "agents": {
+    "defaults": {
+      "model": "openai/gpt-4o"
+    }
+  }
+}
+```
+
+```json After (model_list)
+{
+  "version": 3,
+  "model_list": [
+    {
+      "model_name": "gpt-4o",
+      "provider": "openai",
+      "model": "gpt-4o",
+      "api_keys": ["sk-your-key"],
+      "api_base": "https://api.openai.com/v1"
+    }
+  ],
+  "agents": {
+    "defaults": {
+      "model_name": "gpt-4o"
+    }
+  }
+}
+```
+
+</CodeGroup>
+
+Key differences:
+
+- `providers` is replaced by `model_list`, an array of model entries.
+- Each entry has a `model_name` alias referenced by `agents.defaults.model_name`.
+- `api_key` (singular) is replaced by `api_keys` (array). During V0/V1 auto-migration, both forms are merged automatically.
+- `provider` is now an explicit field rather than a key in a nested object.
+
+### Provider/model resolution
+
+Setting `provider` explicitly is preferred. When it is set, Operator sends the `model` value to that provider unchanged.
+
+```json
+{ "provider": "openai", "model": "gpt-5.4" }
+```
+
+The legacy `provider/model` string form is also supported for backward compatibility:
+
+```json
+{ "model": "openai/gpt-5.4" }
+```
+
+| Config | Resolved provider | Model sent upstream |
+|--------|-------------------|---------------------|
+| `"provider": "openai", "model": "gpt-5.4"` | `openai` | `gpt-5.4` |
+| `"model": "openai/gpt-5.4"` | `openai` | `gpt-5.4` |
+| `"provider": "openrouter", "model": "google/gemini-2.0-flash-exp:free"` | `openrouter` | `google/gemini-2.0-flash-exp:free` |
+
+### `model_list` field reference
+
+| Field | Required | Description |
+|-------|----------|-------------|
+| `model_name` | Yes | User-facing alias; must match `agents.defaults.model_name` |
+| `provider` | No | Provider identifier. When set, `model` is sent unchanged |
+| `model` | Yes | Native model ID (when `provider` is set) or legacy `provider/model` string |
+| `api_keys` | No | Authentication keys array; supports multiple keys for load balancing |
+| `api_base` | No | API endpoint URL |
+| `enabled` | No | Set to `false` to disable an entry without removing it |
+| `proxy` | No | HTTP proxy URL |
+| `rpm` | No | Requests-per-minute limit |
+| `request_timeout` | No | HTTP timeout in seconds (`<=0` uses default 120 s) |
+
+### Migration checklist
+
+<Steps>
+  <Step title="List your current providers">
+    Identify every key under `providers` in your existing config.
+  </Step>
+  <Step title="Create model_list entries">
+    Add one entry per model you want to use, setting `model_name`, `provider`, `model`, and `api_keys`.
+  </Step>
+  <Step title="Update agent defaults">
+    Change `agents.defaults.model` (or `agents.defaults.provider`) to `agents.defaults.model_name` referencing the new alias.
+  </Step>
+  <Step title="Move API keys to .security.yml (optional)">
+    See the section below for how to keep credentials out of `config.json`.
+  </Step>
+  <Step title="Test">
+    Start Operator and confirm the agent connects to the correct model.
+  </Step>
+  <Step title="Remove the providers block">
+    Once everything works, delete the old `providers` section from `config.json`.
+  </Step>
+</Steps>
+
+## Moving API keys to `.security.yml`
+
+Storing API keys in `config.json` works but is not recommended for production. Use `.security.yml` to separate credentials from configuration:
+
+```yaml
+model_list:
+  gpt-4o:
+    api_keys:
+      - "sk-your-openai-key"
+  openrouter-free:
+    api_keys:
+      - "sk-or-v1-your-openrouter-key"
+```
+
+The key under `model_list` must match the `model_name` value in `config.json`. Operator merges both files at load time. When both `config.json` and `.security.yml` define `api_keys` for the same entry, they are combined into a single array used for load balancing.
+
+<Warning>
+  Add `.security.yml` to your `.gitignore` and any backup exclusion rules. It contains secrets and should never be committed to version control.
+</Warning>
+
+## Downgrading after migration
+
+Once Operator migrates your config to a newer version, older Operator binaries that do not support that version cannot load it safely.
+
+To downgrade, restore from the auto-created backup:
+
+```bash
+cp ~/.operator/config.json.20260413.bak ~/.operator/config.json
+cp ~/.operator/.security.yml.20260413.bak ~/.operator/.security.yml
+```
+
+Then run the older Operator binary. For V2→V3 specifically, you can also manually edit `config.json` and change `"version": 3` to `"version": 2`, because V3 changes are code-level safety improvements with no structural schema changes.
+
+## Troubleshooting migration issues
+
+<AccordionGroup>
+  <Accordion title="Config not upgrading to the latest version">
+    - Confirm you are running the latest Operator release.
+    - Check that the `version` field in your `config.json` is lower than the current version.
+    - Look for migration error messages in the logs (run with `--log-level debug`).
+  </Accordion>
+
+  <Accordion title="Data loss after migration">
+    Restore from the backup created before the migration ran:
+
+    ```bash
+    ls ~/.operator/*.bak
+    cp ~/.operator/config.json.YYYYMMDD.bak ~/.operator/config.json
+    ```
+
+    If no backup exists in `~/.operator/`, check the directory of the file referenced by `OPERATOR_CONFIG` if you use a custom config path.
+  </Accordion>
+
+  <Accordion title="Migration errors on startup">
+    - Review the error message for the specific field or version that failed.
+    - Ensure all required fields (`model_name`, `model`) are present in every `model_list` entry.
+    - Verify that `agents.defaults.model_name` matches an existing `model_name` in `model_list`.
+  </Accordion>
+</AccordionGroup>

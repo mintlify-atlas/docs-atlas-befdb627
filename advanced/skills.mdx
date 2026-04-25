@@ -1,0 +1,120 @@
+---
+title: "Install and use skills in Operator OS"
+description: "Skills are modular SKILL.md files that extend agent capabilities. Install from ClawHub or GitHub, or write your own to add reusable workflows."
+---
+
+Skills are modular capabilities loaded from `SKILL.md` files in your workspace. They provide the agent with specialized instructions, workflows, or domain knowledge for specific tasks.
+
+## Install from ClawHub
+
+<Steps>
+  <Step title="Search the registry">
+    ```bash
+    operator skills search "web scraping"
+    ```
+  </Step>
+  <Step title="Install a skill">
+    ```bash
+    operator skills install <skill-name>
+    ```
+  </Step>
+  <Step title="List installed skills">
+    ```bash
+    operator skills list
+    ```
+  </Step>
+</Steps>
+
+## Configure registries
+
+Add registry access to `config.json`. Both ClawHub and GitHub registries are enabled by default.
+
+```json
+{
+  "tools": {
+    "skills": {
+      "registries": {
+        "clawhub": {
+          "enabled": true,
+          "base_url": "https://clawhub.ai",
+          "auth_token": "your-clawhub-token"
+        },
+        "github": {
+          "enabled": true,
+          "base_url": "https://github.com",
+          "auth_token": "your-github-token",
+          "proxy": ""
+        }
+      }
+    }
+  }
+}
+```
+
+### Registry config reference
+
+<Tabs>
+  <Tab title="ClawHub">
+    | Config | Type | Default | Description |
+    |--------|------|---------|-------------|
+    | `enabled` | bool | true | Enable ClawHub registry |
+    | `base_url` | string | `https://clawhub.ai` | ClawHub base URL |
+    | `auth_token` | string | `""` | Bearer token for higher rate limits |
+    | `search_path` | string | `""` | Search API path override |
+    | `skills_path` | string | `""` | Skills API path override |
+    | `download_path` | string | `""` | Download API path override |
+    | `timeout` | int | 0 | Request timeout in seconds (0 = default) |
+    | `max_zip_size` | int | 0 | Max skill zip size in bytes (0 = default) |
+    | `max_response_size` | int | 0 | Max API response size in bytes (0 = default) |
+  </Tab>
+  <Tab title="GitHub">
+    | Config | Type | Default | Description |
+    |--------|------|---------|-------------|
+    | `enabled` | bool | true | Enable GitHub installs via registry config |
+    | `base_url` | string | `https://github.com` | GitHub or GitHub Enterprise base URL |
+    | `auth_token` | string | `""` | GitHub personal access token |
+    | `proxy` | string | `""` | HTTP proxy for GitHub API requests |
+  </Tab>
+</Tabs>
+
+<Note>
+`tools.skills.github.*` (the top-level legacy fields) are deprecated. Use `tools.skills.registries.github.*` instead. The legacy fields are still supported for compatibility.
+</Note>
+
+### Search settings
+
+| Config | Type | Default | Description |
+|--------|------|---------|-------------|
+| `max_concurrent_searches` | int | 2 | Max concurrent skill search requests |
+| `search_cache.max_size` | int | 50 | Max cached search results |
+| `search_cache.ttl_seconds` | int | 300 | Cache TTL in seconds |
+
+## Skill load order
+
+Operator loads skills from these locations in priority order:
+
+1. `~/.operator/workspace/skills` — workspace-level skills
+2. `~/.operator/skills` — global skills
+3. Built-in skills embedded in the binary
+
+Override the built-in skills root with an environment variable:
+
+```bash
+export OPERATOR_BUILTIN_SKILLS=/path/to/skills
+```
+
+## Use skills from chat
+
+Once installed, you can use skills directly from any chat channel.
+
+| Command | Description |
+|---------|-------------|
+| `/list skills` | Show all available skills |
+| `/use <skill> <message>` | Arm a skill for your next message |
+| `/use clear` | Cancel a pending skill override |
+
+Example:
+
+```
+/use git explain how to squash the last 3 commits
+```

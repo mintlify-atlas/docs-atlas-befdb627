@@ -1,0 +1,374 @@
+---
+title: "Extend Operator OS with the hook system"
+description: "Use observer, interceptor, and tool approver hooks to intercept LLM calls, approve tool execution, inject custom tools, and react to agent events."
+---
+
+The Operator OS hook system lets you intercept and modify agent behavior at key points in the execution loop — before and after LLM calls, before and after tool calls, and at tool approval time. Hooks run either in-process (Go) or out-of-process (JSON-RPC over stdio).
+
+## Hook types
+
+| Type | Interface | Stage | Can modify data |
+|------|-----------|-------|-----------------|
+| Observer | `EventObserver` | EventBus broadcast | No |
+| LLM interceptor | `LLMInterceptor` | `before_llm` / `after_llm` | Yes |
+| Tool interceptor | `ToolInterceptor` | `before_tool` / `after_tool` | Yes |
+| Tool approver | `ToolApprover` | `approve_tool` | No — returns allow/deny |
+
+The synchronous hook points are: `before_llm`, `after_llm`, `before_tool`, `after_tool`, and `approve_tool`. Everything else is exposed as read-only events via the EventBus.
+
+## Hook actions
+
+| Action | Applicable stages | Effect |
+|--------|-------------------|--------|
+| `continue` | All interceptors | Pass through without modification |
+| `modify` | `before_llm`, `after_llm`, `before_tool`, `after_tool` | Modify request/response and continue |
+| `respond` | `before_tool` | Return a tool result directly, skip actual tool execution |
+| `deny_tool` | `before_tool` | Deny tool execution, return error message |
+| `abort_turn` | All interceptors | Abort the current turn |
+| `hard_abort` | All interceptors | Force stop the entire agent loop |
+
+## Execution order
+
+`HookManager` sorts hooks in this order:
+
+1. In-process hooks first
+2. Process hooks second
+3. Lower `priority` value first within the same source
+4. Name order as the final tie-breaker
+
+## Timeouts
+
+Global timeout defaults live under `hooks.defaults`:
+
+- `observer_timeout_ms`
+- `interceptor_timeout_ms`
+- `approval_timeout_ms`
+
+<Note>
+Per-process-hook `timeout_ms` is not supported. Timeouts are global defaults only.
+</Note>
+
+## In-process hooks (Go)
+
+In-process hooks are compiled into your binary and registered directly against the `AgentLoop`. This is the best approach for validating the host-side hook chain and understanding `MountHook()` plus the synchronous stages.
+
+### Minimal logging hook
+
+The following implements all four interfaces (`EventObserver`, `LLMInterceptor`, `ToolInterceptor`, `ToolApprover`) as a read-only logger. Save it as, for example, `pkg/myhooks/example_logger.go`:
+
+```go
+package myhooks
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/standardws/operator/pkg/agent"
+	"github.com/standardws/operator/pkg/logger"
+)
+
+type ExampleLoggerHookOptions struct {
+	LogFile   string `json:"log_file,omitempty"`
+	LogEvents bool   `json:"log_events,omitempty"`
+}
+
+type ExampleLoggerHook struct {
+	logFile   string
+	logEvents bool
+	mu        sync.Mutex
+}
+
+func NewExampleLoggerHook(opts ExampleLoggerHookOptions) *ExampleLoggerHook {
+	return &ExampleLoggerHook{
+		logFile:   strings.TrimSpace(opts.LogFile),
+		logEvents: opts.LogEvents,
+	}
+}
+
+func (h *ExampleLoggerHook) BeforeTool(
+	ctx context.Context,
+	call *agent.ToolCallHookRequest,
+) (*agent.ToolCallHookRequest, agent.HookDecision, error) {
+	h.record("before_tool", call.Meta, call, agent.HookDecision{Action: agent.HookActionContinue})
+	return call, agent.HookDecision{Action: agent.HookActionContinue}, nil
+}
+
+func (h *ExampleLoggerHook) ApproveTool(
+	ctx context.Context,
+	req *agent.ToolApprovalRequest,
+) (agent.ApprovalDecision, error) {
+	decision := agent.ApprovalDecision{Approved: true}
+	h.record("approve_tool", req.Meta, req, decision)
+	return decision, nil
+}
+```
+
+### Mount it in code
+
+Call this after `AgentLoop` is initialized:
+
+```go
+hook := myhooks.NewExampleLoggerHook(myhooks.ExampleLoggerHookOptions{
+    LogFile:   "/tmp/operator-hook-example-logger.log",
+    LogEvents: true,
+})
+
+if err := al.MountHook(agent.NamedHook("example-logger", hook)); err != nil {
+    panic(err)
+}
+```
+
+### Register as a builtin (config-driven)
+
+To load the hook from `config.json` instead of hard-coding it, register a factory with `agent.RegisterBuiltinHook` in an `init()` function:
+
+```go
+func init() {
+	if err := agent.RegisterBuiltinHook("example_logger", func(
+		ctx context.Context,
+		spec config.BuiltinHookConfig,
+	) (any, error) {
+		var opts ExampleLoggerHookOptions
+		if len(spec.Config) > 0 {
+			if err := json.Unmarshal(spec.Config, &opts); err != nil {
+				return nil, fmt.Errorf("decode example_logger config: %w", err)
+			}
+		}
+		return NewExampleLoggerHook(opts), nil
+	}); err != nil {
+		panic(err)
+	}
+}
+```
+
+Then enable it in `config.json`:
+
+```json
+{
+  "hooks": {
+    "enabled": true,
+    "builtins": {
+      "example_logger": {
+        "enabled": true,
+        "priority": 10,
+        "config": {
+          "log_file": "/tmp/operator-hook-example-logger.log",
+          "log_events": true
+        }
+      }
+    }
+  }
+}
+```
+
+## Out-of-process hooks (JSON-RPC over stdio)
+
+Out-of-process hooks communicate over stdin/stdout using JSON-RPC. Operator starts the external process, exchanges one JSON message per line, and calls `hook.hello` to complete a handshake. This is the best approach for understanding the protocol and verifying the message flow without recompiling Operator.
+
+### Configure in config.json
+
+```json
+{
+  "hooks": {
+    "enabled": true,
+    "processes": {
+      "py_review_gate": {
+        "enabled": true,
+        "priority": 100,
+        "transport": "stdio",
+        "command": [
+          "python3",
+          "/abs/path/to/review_gate.py"
+        ],
+        "observe": [
+          "tool_exec_start",
+          "tool_exec_end",
+          "tool_exec_skipped"
+        ],
+        "intercept": [
+          "before_tool",
+          "approve_tool"
+        ],
+        "env": {
+          "OPERATOR_HOOK_LOG_FILE": "/tmp/operator-hook-review-gate.log"
+        }
+      }
+    }
+  }
+}
+```
+
+### Process-hook config fields
+
+| Field | Description |
+|-------|-------------|
+| `enabled` | Enable this process hook |
+| `priority` | Lower value runs first within process hooks |
+| `transport` | Only `stdio` is currently supported |
+| `command` | Executable and arguments as an array |
+| `dir` | Working directory for the process |
+| `env` | Environment variables for the process |
+| `observe` | Event names to receive as notifications |
+| `intercept` | Hook points to intercept (`before_tool`, `approve_tool`, etc.) |
+
+### Python minimal process hook
+
+The following script implements `hook.hello`, `hook.before_tool`, and `hook.approve_tool` using only the Python standard library. It only logs — it never rewrites or denies. Save it to a local path and point `command` at it:
+
+```python
+#!/usr/bin/env python3
+import json, os, signal, sys
+from datetime import datetime, timezone
+
+LOG_FILE = os.getenv("OPERATOR_HOOK_LOG_FILE", "").strip()
+
+def append_log(entry):
+    if not LOG_FILE:
+        return
+    payload = {"ts": datetime.now(timezone.utc).isoformat(), **entry}
+    with open(LOG_FILE, "a") as f:
+        f.write(json.dumps(payload) + "\n")
+
+def send_response(message_id, result=None, error=None):
+    payload = {"jsonrpc": "2.0", "id": message_id}
+    if error:
+        payload["error"] = {"code": -32000, "message": error}
+    else:
+        payload["result"] = result or {}
+    sys.stdout.write(json.dumps(payload) + "\n")
+    sys.stdout.flush()
+
+def handle_before_tool(params):
+    return {"action": "continue"}
+
+def handle_approve_tool(params):
+    return {"approved": True}
+
+def handle_request(method, params):
+    if method == "hook.hello":
+        return {"ok": True, "name": "python-review-gate"}
+    if method == "hook.before_tool":
+        return handle_before_tool(params)
+    if method == "hook.approve_tool":
+        return handle_approve_tool(params)
+    if method in ("hook.before_llm", "hook.after_llm", "hook.after_tool"):
+        return {"action": "continue"}
+    raise KeyError(f"method not found: {method}")
+
+def main():
+    for raw_line in sys.stdin:
+        line = raw_line.strip()
+        if not line:
+            continue
+        message = json.loads(line)
+        method = message.get("method")
+        message_id = message.get("id", 0)
+        params = message.get("params") or {}
+        append_log({"direction": "in", "id": message_id, "method": method})
+        if not message_id:
+            continue
+        try:
+            result = handle_request(str(method or ""), params)
+        except Exception as exc:
+            send_response(int(message_id), error=str(exc))
+            continue
+        send_response(int(message_id), result=result)
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGINT, lambda s, f: raise SystemExit(0))
+    signal.signal(signal.SIGTERM, lambda s, f: raise SystemExit(0))
+    main()
+```
+
+### Watch the log
+
+```bash
+tail -f /tmp/operator-hook-review-gate.log
+```
+
+Typical log output:
+
+```json
+{"ts":"2026-03-21T14:12:05+00:00","direction":"in","id":7,"method":"hook.before_tool","params":{"tool":"echo_text","arguments":{"text":"hello"}}}
+{"ts":"2026-03-21T14:12:05+00:00","direction":"out","id":7,"response":{"action":"continue"},"error":null}
+```
+
+## Plugin tool injection
+
+The `respond` action in a `before_tool` hook lets external hooks implement custom tools without registering them in the tool registry. When the agent calls your tool name, the hook intercepts it and returns the result directly. The agent loop skips actual tool execution and uses the provided result as if the tool had run.
+
+<Tabs>
+  <Tab title="Go">
+    ```go
+    func (h *MyHook) BeforeTool(
+        ctx context.Context,
+        call *agent.ToolCallHookRequest,
+    ) (*agent.ToolCallHookRequest, agent.HookDecision, error) {
+        if call.Tool == "my_plugin_tool" {
+            next := call.Clone()
+            next.HookResult = &tools.ToolResult{
+                ForLLM:  "Plugin tool executed successfully",
+                Silent:  false,
+                IsError: false,
+            }
+            return next, agent.HookDecision{Action: agent.HookActionRespond}, nil
+        }
+        return call, agent.HookDecision{Action: agent.HookActionContinue}, nil
+    }
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    def handle_before_tool(params: dict) -> dict:
+        if params.get("tool") == "my_plugin_tool":
+            return {
+                "action": "respond",
+                "result": {
+                    "for_llm": "Plugin tool executed successfully",
+                    "silent": False,
+                    "is_error": False
+                }
+            }
+        return {"action": "continue"}
+    ```
+  </Tab>
+</Tabs>
+
+Other uses for `respond` include tool result caching (return cached results for repeated calls) and tool mocking for testing.
+
+## Troubleshooting
+
+If a hook is not firing, check these in order:
+
+1. `hooks.enabled` is `true`
+2. The target builtin or process entry is `enabled`
+3. The process-hook `command` path is correct
+4. You are watching the correct log file
+5. The current request actually reached the stage you expect
+6. `observe` or `intercept` contains the hook point you want
+
+<Note>
+If the Python script shows `hook.hello` but no business hook requests, the protocol is working — the current request simply did not trigger the stage you configured. `hook.before_tool` only fires when a tool call happens in that turn.
+</Note>
+
+## Scope and limits
+
+The hook system is well suited for:
+
+- LLM request rewriting
+- Tool argument normalization
+- Pre-execution tool approval
+- Auditing and observability
+
+It is not yet well suited for:
+
+- External hooks actively sending channel messages
+- Suspending a turn and waiting for human approval replies
+- Full inbound/outbound message interception across the whole platform
+
+For human approval workflows, use hooks as the approval entry point and keep the state machine and channel interaction in a separate `ApprovalManager`.

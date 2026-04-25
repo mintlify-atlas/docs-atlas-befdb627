@@ -1,0 +1,185 @@
+---
+title: "Hardware compatibility and minimum requirements"
+description: "Operator OS runs on x86_64, ARM64, RISC-V, MIPS, and LoongArch. Minimum 10 MB RAM. Tested on Raspberry Pi, NanoKVM, Android phones, and more."
+---
+
+Operator OS ships as a single self-contained binary with no runtime dependencies. It is designed to run on virtually any Linux device — from a Raspberry Pi Zero to a cloud server. The runtime footprint is under 10 MB RAM, and cold starts complete in under one second on modest hardware.
+
+## Minimum requirements
+
+| Resource | Minimum | Recommended |
+|----------|---------|-------------|
+| RAM | 10 MB free | 32 MB+ free |
+| Storage | 20 MB (binary) | 50 MB+ (with workspace) |
+| CPU | Any single core at 0.6 GHz+ | — |
+| OS | Linux kernel 3.x+ | Linux 5.x+ |
+| Network | Required for LLM API calls | Ethernet or Wi-Fi |
+
+## Supported architectures
+
+Operator OS provides prebuilt binaries for the following architectures:
+
+- `linux-amd64` — x86_64 desktops, servers, and cloud instances
+- `linux-arm64` — 64-bit ARM (Raspberry Pi 4/5, most SBCs)
+- `linux-arm` — 32-bit ARM (Raspberry Pi Zero, Pi 1/2)
+- `linux-riscv64` — RISC-V 64-bit (LicheeRV-Nano, NanoKVM, MaixCAM)
+- `linux-loong64` — LoongArch 64-bit (Loongson workstations)
+- `linux-mipsle` — MIPS little-endian (OpenWrt routers)
+
+## Raspberry Pi
+
+<CardGroup cols={2}>
+  <Card title="Raspberry Pi Zero 2 W" icon="microchip">
+    Use the 32-bit binary (`linux-arm`) for 32-bit Raspberry Pi OS, or `linux-arm64` for 64-bit Raspberry Pi OS. Build from source with `make build-pi-zero` to get both variants.
+  </Card>
+  <Card title="Raspberry Pi 4 Model B" icon="microchip">
+    Use `linux-arm64`. The BCM2711 quad-core Cortex-A72 with 1–8 GB RAM runs Operator OS comfortably with room for local models via Ollama.
+  </Card>
+  <Card title="Raspberry Pi 5" icon="microchip">
+    Use `linux-arm64`. The BCM2712 quad-core Cortex-A76 is the fastest Pi and handles concurrent tool use without issue.
+  </Card>
+  <Card title="Raspberry Pi 1 / Zero (original)" icon="microchip">
+    Use `linux-arm` (ARMv6, BCM2835). The Pi 1 and original Pi Zero are the most constrained tested platforms — Operator OS runs but you should keep model calls minimal.
+  </Card>
+</CardGroup>
+
+<Tip>
+  For Raspberry Pi Zero 2 W: if your OS is 32-bit (default), use the `linux-arm` binary. If you installed a 64-bit OS, use `linux-arm64`.
+</Tip>
+
+## Verified chip support
+
+### x86
+
+| Vendor | Chip | Notes |
+|--------|------|-------|
+| Intel | Any x86 CPU (i386+) | All desktop, server, and laptop processors |
+| AMD | Any x86 CPU | All desktop, server, and laptop processors |
+
+### ARM
+
+| Sub-arch | Typical chips | Notes |
+|----------|--------------|-------|
+| ARMv6 | BCM2835 | Raspberry Pi 1, Pi Zero; single-core ARM1176JZF-S |
+| ARMv7 | Allwinner V3s | Single-core Cortex-A7; used in LicheePi Zero |
+| ARM64 | Allwinner H618 | Quad-core Cortex-A53; used in Orange Pi Zero 3 |
+| ARM64 | BCM2711 | Raspberry Pi 4; quad-core Cortex-A72 |
+| ARM64 | BCM2712 | Raspberry Pi 5; quad-core Cortex-A76 |
+| ARM64 | AX630C | Dual-core Cortex-A53 + NPU; used in NanoKVM-Pro and MaixCAM2 |
+
+### RISC-V
+
+| Vendor | Chip | Core | Notes |
+|--------|------|------|-------|
+| SOPHGO | SG2002 | C906 @ 1 GHz | 256 MB DDR3 on-chip; used in LicheeRV-Nano, NanoKVM, MaixCAM |
+| Allwinner | V861 | Dual C907 | 128 MB DDR3L on-chip; 1 TOPS NPU; 4K AI camera SiP |
+| Allwinner | V881 | C907 | RISC-V AI camera series |
+| Arterytek | D213 | RISC-V | Used in HaaS506-LD1 industrial RTU |
+| SpacemiT | K1 | 8× X60 @ 1.8 GHz | Used in Milk-V Jupiter, BananaPi BPI-F3 |
+| SpacemiT | K3 | 8× X100 @ 2.5 GHz | RVA23 compliant; 1024-bit RVV; FP8 AI inference |
+| Zhihe | A210 | High-perf RISC-V | 8-core, 16 MB L3 cache; desktop-class |
+| Canaan | K230 | Dual C908 @ 1.6 GHz | 6 TOPS KPU; used in CanMV-K230 |
+
+### MIPS
+
+| Vendor | Chip | Notes |
+|--------|------|-------|
+| MediaTek | MT7620 | MIPS24KEc @ 580 MHz; used in Xiaomi Router 3G and many OpenWrt devices |
+
+### LoongArch
+
+| Vendor | Chip | Notes |
+|--------|------|-------|
+| Loongson | 3A5000 | Quad-core LA464 @ 2.5 GHz; desktop and workstation |
+| Loongson | 3A6000 | Quad-core 4C/8T @ 2.5 GHz; IPC comparable to Intel 10th gen |
+| Loongson | 2K1000LA | Dual-core @ 1 GHz; industrial and IoT |
+
+## Verified products
+
+Consumer devices, routers, and industrial hardware tested with Operator OS:
+
+| Year | Product | Arch | SoC | RAM | Category |
+|------|---------|------|-----|-----|----------|
+| 2009 | Nokia N900 | ARM (A8) | OMAP3430 | 256 MB | Smartphone |
+| 2012 | Samsung Galaxy Note 10.1 (N8000) | ARM (A9) | Exynos 4412 | 2 GB | Tablet |
+| 2016 | Xiaomi Router 3G | MIPS | MT7620 | 256 MB | Router (OpenWrt) |
+| 2018 | Phicomm N1 | ARM64 (A53) | S905D | 2 GB | TV Box / Home Server |
+| 2019 | Xiaomi AI Speaker | ARM64 (A53) | — | 256 MB | Smart Speaker |
+| 2024 | NanoKVM | RISC-V | SG2002 | 256 MB | IP-KVM |
+| 2025 | HaaS506-LD1 | RISC-V | D213 | 128 MB | Industrial RTU |
+| 2025 | NanoKVM-Pro | ARM64 (A53) | AX630C | 1 GB | Pro IP-KVM |
+| 2026 | MaixCAM2 | ARM64 (A53) | AX630C | 1/4 GB | 4K AI Camera |
+
+## Verified development boards
+
+| Year | Board | Arch | SoC | RAM |
+|------|-------|------|-----|-----|
+| 2012 | Raspberry Pi 1 Model B | ARMv6 | BCM2835 | 512 MB |
+| 2015 | Raspberry Pi 2 Model B | ARMv7 (A7) | BCM2836 | 1 GB |
+| 2015 | Raspberry Pi Zero | ARMv6 | BCM2835 | 512 MB |
+| 2016 | Raspberry Pi 3 Model B | ARM64 (A53) | BCM2837 | 1 GB |
+| 2017 | LicheePi Zero | ARMv7 (A7) | Allwinner V3s | 64 MB |
+| 2019 | Raspberry Pi 4 Model B | ARM64 (A72) | BCM2711 | 1–8 GB |
+| 2023 | Raspberry Pi 5 | ARM64 (A76) | BCM2712 | 2–8 GB |
+| 2024 | LicheeRV-Nano | RISC-V | SG2002 | 256 MB |
+| 2024 | MaixCAM-Pro | RISC-V | SG2002 | 256 MB |
+| 2024 | Milk-V Duo 64M | RISC-V | CV1800B | 64 MB |
+| 2024 | CanMV-K230 | RISC-V | K230 | 512 MB |
+
+## Android devices
+
+Any ARM64 Android phone from 2015 onwards with 1 GB+ RAM can run Operator OS via Termux.
+
+<Steps>
+  <Step title="Install Termux">
+    Install [Termux](https://github.com/termux/termux-app) from F-Droid or GitHub releases.
+  </Step>
+  <Step title="Download and extract the binary">
+    ```bash
+    wget https://github.com/standardws/operator/releases/latest/download/operator_Linux_arm64.tar.gz
+    tar xzf operator_Linux_arm64.tar.gz
+    pkg install proot
+    ```
+  </Step>
+  <Step title="Initialize">
+    ```bash
+    termux-chroot ./operator onboard
+    ```
+  </Step>
+  <Step title="Chat">
+    ```bash
+    ./operator agent -m "Hello, what board am I running on?"
+    ```
+  </Step>
+</Steps>
+
+Alternatively, download the Operator OS APK directly from [operator.ws/download](https://operator.ws/download/) and install it on your Android device.
+
+## Desktop, server, and cloud
+
+| Platform | Notes |
+|----------|-------|
+| x86_64 Linux | Native binary, no dependencies |
+| x86_64 Windows | Native binary |
+| macOS (Intel / Apple Silicon) | Native binary |
+| Docker (any platform) | `docker compose` one-liner; see the [Docker guide](/guides/docker) |
+| OpenWrt routers | MIPS/ARM builds; requires >32 MB free RAM |
+| FreeBSD / NetBSD | x86_64 and arm64 builds available |
+
+## Testing on new hardware
+
+To verify Operator OS runs on your hardware:
+
+```bash
+# Download for your architecture
+wget https://github.com/standardws/operator/releases/latest/download/operator_Linux_arm64.tar.gz
+tar xzf operator_Linux_arm64.tar.gz
+
+# Initialize
+./operator onboard
+
+# Test
+./operator agent -m "Hello, what board am I running on?"
+```
+
+If your hardware is not listed, open a pull request to add it to the compatibility list. Include the chip name, architecture, SoC, RAM, year, and a link if available.

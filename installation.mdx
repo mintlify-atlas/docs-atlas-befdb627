@@ -1,0 +1,163 @@
+---
+title: "Install Operator OS on any platform or architecture"
+description: "Install Operator OS via binary download, Docker Compose, or build from source. Supports x86_64, ARM64, RISC-V, Android, and Raspberry Pi including the Pi Zero."
+---
+
+Operator OS ships as a single self-contained binary with no runtime dependencies. You can download a prebuilt release, run it in Docker, or build from source. All methods produce the same `operator` binary.
+
+## Download from operator.ws
+
+Go to [operator.ws](https://operator.ws). The site detects your platform and provides the appropriate download automatically. This is the fastest path on desktop systems.
+
+## Download from GitHub Releases
+
+Precompiled binaries for all supported platforms are available on the [GitHub Releases](https://github.com/standardws/operator/releases) page. Choose the archive that matches your OS and architecture, extract it, and place the binary on your `PATH`.
+
+A lightweight GitHub-hosted download page with platform-aware buttons is also available at [standardws.github.io/operator](https://standardws.github.io/operator/).
+
+## Docker
+
+Docker Compose is the easiest way to run Operator OS without installing anything locally. The `launcher` profile starts the web console at `http://localhost:18800` and manages the gateway process automatically.
+
+<Steps>
+  <Step title="Clone the repository">
+    ```bash
+    git clone https://github.com/standardws/operator.git
+    cd operator
+    ```
+  </Step>
+  <Step title="Generate the default config">
+    Run the first-time setup. The container prints `First-run setup complete.` and stops after generating `docker/data/config.json`.
+
+    ```bash
+    docker compose -f docker/docker-compose.yml --profile launcher up
+    ```
+  </Step>
+  <Step title="Add your API keys">
+    Edit the generated config file and add your provider credentials:
+
+    ```bash
+    vim docker/data/config.json
+    ```
+  </Step>
+  <Step title="Start in the background">
+    ```bash
+    docker compose -f docker/docker-compose.yml --profile launcher up -d
+    ```
+
+    Open `http://localhost:18800` in your browser.
+  </Step>
+</Steps>
+
+<Warning>
+  The web console is protected by a dashboard password. Do not expose the launcher to untrusted networks or the public internet.
+</Warning>
+
+<Note>
+  The gateway listens on `127.0.0.1` by default, which is not accessible from the host. Set `OPERATOR_GATEWAY_HOST=0.0.0.0` in your environment or use the `-public` flag if you need to access health endpoints or expose ports outside the container.
+</Note>
+
+**Useful Docker commands**
+
+```bash
+# View logs
+docker compose -f docker/docker-compose.yml logs -f
+
+# Stop
+docker compose -f docker/docker-compose.yml --profile launcher down
+
+# Update to the latest image
+docker compose -f docker/docker-compose.yml pull
+docker compose -f docker/docker-compose.yml --profile launcher up -d
+```
+
+**Gateway-only mode**
+
+If you do not need the web console, use the `gateway` profile instead of `launcher`. This starts only the webhook handlers and health endpoints without the browser UI.
+
+```bash
+docker compose -f docker/docker-compose.yml --profile gateway up -d
+```
+
+## Build from source
+
+Building from source requires Go 1.25+, Node.js 22+, and pnpm 10.33.0+ for the Web UI and launcher.
+
+```bash
+git clone https://github.com/standardws/operator.git
+cd operator
+make deps
+
+# Install frontend dependencies
+(cd web/frontend && pnpm install --frozen-lockfile)
+
+# Build the core binary for the current platform
+make build
+
+# Build the Web UI launcher
+make build-launcher
+
+# Build all Makefile-managed targets
+make build-all
+
+# Install locally
+make install
+```
+
+## Raspberry Pi
+
+Use the binary that matches your Raspberry Pi OS:
+
+```bash
+# 32-bit Raspberry Pi OS
+make build-linux-arm
+
+# 64-bit Raspberry Pi OS
+make build-linux-arm64
+
+# Build both (Raspberry Pi Zero 2 W)
+make build-pi-zero
+```
+
+See [Hardware compatibility](/guides/hardware) for tested boards and minimum requirements.
+
+## Android
+
+Operator OS can run on older Android devices, turning spare hardware into a dedicated AI assistant endpoint.
+
+<Tabs>
+  <Tab title="APK">
+    Download the APK from [operator.ws/download](https://operator.ws/download/) and install it directly on your device.
+  </Tab>
+  <Tab title="Termux">
+    For minimal Android environments, install [Termux](https://github.com/termux/termux-app) and run the following commands:
+
+    ```bash
+    # Download the latest release
+    wget https://github.com/standardws/operator/releases/latest/download/operator_Linux_arm64.tar.gz
+    tar xzf operator_Linux_arm64.tar.gz
+    pkg install proot
+    termux-chroot ./operator onboard
+    ```
+
+    After initialization, continue with the [Quickstart](/quickstart) CLI path.
+  </Tab>
+</Tabs>
+
+## macOS Gatekeeper
+
+macOS may block `operator-launcher` the first time you open it because the binary was downloaded from the internet and is not notarized through the Mac App Store.
+
+<Warning>
+  If macOS shows a warning that the binary cannot be opened, do not use the right-click workaround. Follow the steps below through **System Settings** instead.
+</Warning>
+
+To allow the launcher:
+
+1. Double-click `operator-launcher`.
+2. When macOS shows the warning, open **System Settings**.
+3. Go to **Privacy & Security**.
+4. Scroll to the **Security** section.
+5. Click **Open Anyway**, then confirm.
+
+After that, the launcher opens normally on subsequent launches.

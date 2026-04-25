@@ -1,0 +1,309 @@
+---
+title: "Connecting messaging channels to Operator OS"
+description: "Set up Telegram, Discord, Slack, WhatsApp, Matrix, and 13 more channels. Configure channel_list, the Gateway server, and access control with allow_from."
+---
+
+Operator OS connects to messaging platforms through its Gateway — a single HTTP server that handles incoming messages and dispatches them to your agent. You configure each channel in the `channel_list` block of `config.json`, start `operator gateway`, and your agent becomes reachable from any supported platform.
+
+## How the Gateway works
+
+The Gateway listens at `gateway.host:gateway.port` (default `127.0.0.1:18790`). Webhook-based channels like LINE share this single HTTP server. Socket and stream-based channels (Feishu, DingTalk, WeCom, Discord, Slack) connect outbound — they do not require the Gateway to be publicly reachable.
+
+<Note>
+  The Gateway binds to `127.0.0.1` by default. To expose it outside the local machine — for example inside Docker or a VM — set `OPERATOR_GATEWAY_HOST=0.0.0.0` or add the `-public` flag.
+</Note>
+
+Gateway log verbosity is controlled by `gateway.log_level` in `config.json` or the `OPERATOR_LOG_LEVEL` environment variable.
+
+## The `channel_list` config format
+
+Each entry in `channel_list` uses the channel name as the key. Every channel shares a few common fields:
+
+<ParamField body="enabled" type="boolean" required>
+  Set to `true` to activate the channel.
+</ParamField>
+
+<ParamField body="type" type="string" required>
+  The channel type identifier (e.g. `telegram`, `discord`, `slack`).
+</ParamField>
+
+<ParamField body="allow_from" type="string[]">
+  Restrict which user IDs can send messages to the agent. Leave empty to allow all users. This is the primary access control mechanism for each channel.
+</ParamField>
+
+```json config.json
+{
+  "channel_list": {
+    "telegram": {
+      "enabled": true,
+      "type": "telegram",
+      "allow_from": ["123456789"]
+    }
+  }
+}
+```
+
+## Setting up channels
+
+<Tabs>
+  <Tab title="Telegram">
+    Telegram uses long polling, so no public IP or webhook URL is needed. It also supports voice-to-text.
+
+    <Steps>
+      <Step title="Create a bot">
+        Open Telegram and search for `@BotFather`. Send `/newbot`, follow the prompts, and copy the bot token.
+      </Step>
+      <Step title="Find your user ID">
+        Send a message to `@userinfobot` on Telegram to get your numeric user ID.
+      </Step>
+      <Step title="Configure">
+        ```json config.json
+        {
+          "channel_list": {
+            "telegram": {
+              "enabled": true,
+              "type": "telegram",
+              "token": "YOUR_BOT_TOKEN",
+              "allow_from": ["YOUR_USER_ID"],
+              "use_markdown_v2": false
+            }
+          }
+        }
+        ```
+
+        Set `use_markdown_v2: true` to enable enhanced formatting with nested styles, spoilers, and fixed-width blocks.
+      </Step>
+      <Step title="Start the Gateway">
+        ```bash
+        operator gateway
+        ```
+
+        On startup, Operator automatically registers bot commands (`/start`, `/help`, `/show`, `/list`, `/use`, `/btw`) with Telegram. You can inspect skills and MCP servers directly from the chat using `/list skills` or `/list mcp`.
+      </Step>
+    </Steps>
+  </Tab>
+  <Tab title="Discord">
+    Discord uses WebSocket (gateway connection), so no public IP is required.
+
+    <Steps>
+      <Step title="Create a bot">
+        Go to [discord.com/developers/applications](https://discord.com/developers/applications), create an application, add a bot, and copy the bot token.
+      </Step>
+      <Step title="Enable intents">
+        In the bot settings, enable **MESSAGE CONTENT INTENT**. Optionally enable **SERVER MEMBERS INTENT** if you plan to use member-based allow lists.
+      </Step>
+      <Step title="Get your user ID">
+        In Discord settings, go to **Advanced** and enable **Developer Mode**. Right-click your avatar and select **Copy User ID**.
+      </Step>
+      <Step title="Configure">
+        ```json config.json
+        {
+          "channel_list": {
+            "discord": {
+              "enabled": true,
+              "type": "discord",
+              "token": "YOUR_BOT_TOKEN",
+              "allow_from": ["YOUR_USER_ID"]
+            }
+          }
+        }
+        ```
+
+        To respond only to @-mentions in server channels, add `"group_trigger": { "mention_only": true }`. To trigger by prefix, use `"group_trigger": { "prefixes": ["!bot"] }`.
+      </Step>
+      <Step title="Invite the bot">
+        In the Discord developer portal, go to **OAuth2 → URL Generator**. Select the `bot` scope and grant **Send Messages** and **Read Message History** permissions. Open the generated URL and add the bot to your server.
+      </Step>
+      <Step title="Start the Gateway">
+        ```bash
+        operator gateway
+        ```
+      </Step>
+    </Steps>
+  </Tab>
+  <Tab title="Slack">
+    Slack uses Socket Mode, so no public IP or webhook URL is needed.
+
+    <Steps>
+      <Step title="Create a Slack app">
+        Go to [api.slack.com/apps](https://api.slack.com/apps) and create a new app.
+      </Step>
+      <Step title="Add bot scopes">
+        Under **OAuth & Permissions**, add: `chat:write`, `app_mentions:read`, `im:history`, `im:read`, `im:write`.
+      </Step>
+      <Step title="Enable Socket Mode">
+        Enable Socket Mode to get an **App-Level Token** (`xapp-...`). Install the app to your workspace to get the **Bot Token** (`xoxb-...`).
+      </Step>
+      <Step title="Configure">
+        ```json config.json
+        {
+          "channel_list": {
+            "slack": {
+              "enabled": true,
+              "type": "slack",
+              "bot_token": "xoxb-YOUR-BOT-TOKEN",
+              "app_token": "xapp-YOUR-APP-TOKEN",
+              "allow_from": []
+            }
+          }
+        }
+        ```
+      </Step>
+      <Step title="Start the Gateway">
+        ```bash
+        operator gateway
+        ```
+      </Step>
+    </Steps>
+  </Tab>
+  <Tab title="WhatsApp">
+    Operator supports WhatsApp in two modes: native (in-process via whatsmeow) and bridge (external WebSocket bridge).
+
+    **Native mode (recommended)**
+
+    The native channel is optional and requires building with `-tags whatsapp_native`:
+
+    ```bash
+    make build-whatsapp-native
+    # or
+    go build -tags whatsapp_native ./cmd/...
+    ```
+
+    ```json config.json
+    {
+      "channel_list": {
+        "whatsapp": {
+          "enabled": true,
+          "type": "whatsapp",
+          "use_native": true,
+          "session_store_path": "",
+          "allow_from": []
+        }
+      }
+    }
+    ```
+
+    On first run, scan the QR code printed in the terminal with WhatsApp → **Linked Devices**. The session is stored in `<workspace>/whatsapp/` when `session_store_path` is empty.
+
+    **Bridge mode**
+
+    ```json config.json
+    {
+      "channel_list": {
+        "whatsapp": {
+          "enabled": true,
+          "type": "whatsapp",
+          "use_native": false,
+          "bridge_url": "ws://localhost:3001",
+          "allow_from": []
+        }
+      }
+    }
+    ```
+  </Tab>
+  <Tab title="Matrix">
+    Matrix is a federated protocol with self-hosting support. It uses the Matrix Sync API.
+
+    <Steps>
+      <Step title="Prepare a bot account">
+        Use any homeserver (e.g. `https://matrix.org` or self-hosted). Create a bot user and obtain its access token.
+      </Step>
+      <Step title="Configure">
+        ```json config.json
+        {
+          "channel_list": {
+            "matrix": {
+              "enabled": true,
+              "type": "matrix",
+              "homeserver": "https://matrix.org",
+              "user_id": "@your-bot:matrix.org",
+              "access_token": "YOUR_MATRIX_ACCESS_TOKEN",
+              "allow_from": []
+            }
+          }
+        }
+        ```
+
+        Additional options include `device_id`, `join_on_invite`, `group_trigger`, `placeholder`, and `reasoning_channel_id`. See the [Matrix documentation](https://github.com/standardws/operator/blob/main/docs/channels/matrix/README.md) for the full reference.
+      </Step>
+      <Step title="Start the Gateway">
+        ```bash
+        operator gateway
+        ```
+      </Step>
+    </Steps>
+  </Tab>
+</Tabs>
+
+## Webhook-based channels
+
+Some channels deliver messages via HTTP webhook to the Gateway. These channels require the Gateway to be publicly reachable or accessible through a reverse proxy or tunnel.
+
+**LINE** is the most common webhook-only channel. It requires HTTPS:
+
+```json config.json
+{
+  "channel_list": {
+    "line": {
+      "enabled": true,
+      "type": "line",
+      "channel_secret": "YOUR_CHANNEL_SECRET",
+      "channel_access_token": "YOUR_CHANNEL_ACCESS_TOKEN",
+      "webhook_path": "/webhook/line",
+      "allow_from": []
+    }
+  }
+}
+```
+
+Expose the Gateway with a tunnel and configure the webhook URL in the LINE Developers Console:
+
+```bash
+ngrok http 18790
+```
+
+Then set the webhook URL to `https://your-domain/webhook/line` and enable **Use webhook**.
+
+## Restricting access with `allow_from`
+
+The `allow_from` field controls which user IDs can send messages to your agent on each channel. Set it to an empty array to allow all users, or list specific IDs to restrict access.
+
+```json config.json
+{
+  "channel_list": {
+    "telegram": {
+      "enabled": true,
+      "type": "telegram",
+      "token": "YOUR_BOT_TOKEN",
+      "allow_from": ["123456789", "987654321"]
+    }
+  }
+}
+```
+
+<Warning>
+  Leaving `allow_from` empty on a publicly reachable channel allows anyone who can reach your bot to send messages to your agent. Always set `allow_from` in production deployments.
+</Warning>
+
+## All supported channels
+
+| Channel | Setup difficulty | Protocol / method | Notes |
+|---------|-----------------|-------------------|-------|
+| **Telegram** | Easy | Long polling | No public IP needed; voice-to-text supported |
+| **Discord** | Easy | WebSocket | No public IP needed |
+| **WhatsApp** | Easy | Native (whatsmeow) or bridge | Requires `-tags whatsapp_native` for native mode |
+| **Weixin (WeChat Personal)** | Easy | Tencent iLink API | QR scan via `operator auth weixin` |
+| **Slack** | Easy | Socket Mode | No public IP needed |
+| **WeCom (企业微信)** | Easy | WebSocket | QR scan via `operator auth wecom`; no webhook needed |
+| **MaixCam** | Easy | TCP socket | Hardware integration for Standard Compute AI cameras |
+| **Standard** | Easy | Native Operator protocol | Built-in |
+| **Standard Client** | Easy | WebSocket | Built-in |
+| **QQ** | Medium | Official bot API | Quick setup via QQ Open Platform |
+| **Matrix** | Medium | Matrix Sync API | Self-hosting supported |
+| **DingTalk** | Medium | Stream mode | No public IP needed |
+| **IRC** | Medium | IRC with optional TLS | Supports NickServ and SASL auth |
+| **OneBot** | Medium | OneBot v11 WebSocket | Compatible with Lagrange, NapCat |
+| **VK** | Medium | Long Poll | — |
+| **LINE** | Advanced | HTTPS webhook | Requires public HTTPS endpoint |
+| **Feishu / Lark** | Advanced | WebSocket / SDK | No public webhook needed |
+| **QQ (OneBot)** | Advanced | WebSocket | Via OneBot v11 implementation |

@@ -1,0 +1,228 @@
+---
+title: "Operator OS runtime architecture and subsystems"
+description: "Operator OS runtime internals: agent loop lifecycle, JSONL session persistence, multi-agent routing, gateway and channel dispatch, event bus, and memory."
+---
+
+Operator OS is a lightweight agent runtime written in Go. This page describes the major subsystems and how they fit together. For implementation details, see the source files and the architecture docs linked at the bottom.
+
+---
+
+## Agent loop
+
+The agent loop is the core execution unit. Each loop instance handles one agent's turn:
+
+1. Receives an inbound message.
+2. Loads session history.
+3. Calls the LLM with available tools.
+4. Executes tool calls returned by the model.
+5. Repeats until the model stops calling tools or a limit is reached.
+6. Persists the final response.
+
+Key limits configured on each agent:
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `max_tool_iterations` | `20` | Maximum tool-call cycles per turn. |
+| `context_window` | `131072` | Maximum tokens passed to the LLM. |
+| `summarize_message_threshold` | `20` | Message count before history summarization runs. |
+| `summarize_token_percent` | `75` | Token budget used before triggering summarization. |
+
+---
+
+## Session system
+
+The session system maps inbound messages onto stable conversation scopes, persists message history, and preserves compatibility with legacy session key formats.
+
+### Session scope
+
+Each conversation is identified by a `SessionScope`:
+
+| Field | Description |
+|-------|-------------|
+| `AgentID` | The agent handling the turn. |
+| `Channel` | Normalized channel name (e.g. `telegram`, `slack`). |
+| `Account` | Normalized bot or account identifier. |
+| `Dimensions` | Active partition dimensions (e.g. `chat`, `sender`). |
+| `Values` | Concrete values for each selected dimension. |
+
+The default session config uses a single `chat` dimension, meaning one conversation per chat unless overridden:
+
+```json
+{
+  "session": {
+    "dimensions": ["chat"]
+  }
+}
+```
+
+### Session keys
+
+The runtime uses opaque canonical keys of the form `sk_v1_<sha256>`, built from a canonical scope signature. For compatibility, legacy aliases such as `agent:main:direct:user123` are also maintained and resolved transparently.
+
+### Storage format
+
+Each session uses two files in the workspace:
+
+```
+<workspace>/sessions/{sanitized_key}.jsonl
+<workspace>/sessions/{sanitized_key}.meta.json
+```
+
+- The `.jsonl` file is append-only: one message per line.
+- The `.meta.json` sidecar stores summary, timestamps, line counts, truncation offset, scope, and aliases.
+
+### Durability model
+
+- Appends `fsync` before updating metadata.
+- Truncation is logical first (advancing a skip offset), then physical on compact.
+- Corrupt JSONL lines are skipped during reads rather than failing the session.
+- A crash may temporarily expose old data, but will not lose data.
+
+### Concurrency
+
+The JSONL store uses a 64-shard mutex array keyed by session hash, giving per-session serialization without an unbounded mutex map.
+
+---
+
+## Routing system
+
+The routing system decides which agent handles an inbound message, which session dimensions isolate the conversation, and whether to use the primary or a lighter model for the turn.
+
+### Agent dispatch
+
+`RouteResolver` turns a normalized inbound context into a `ResolvedRoute`:
+
+```json
+{
+  "agents": {
+    "dispatch": {
+      "rules": [
+        {
+          "name": "support-group",
+          "agent": "support",
+          "when": {
+            "channel": "telegram",
+            "chat": "group:-100123"
+          }
+        }
+      ]
+    }
+  }
+}
+```
+
+Dispatch rules are evaluated in order. The first matching rule wins. If no rule matches, the router falls back to:
+
+1. The agent marked `default: true`.
+2. The first entry in `agents.list`.
+3. The implicit `main` agent.
+
+Selector fields use normalized shapes: `channel` is lowercased, `chat` is `<chat_type>:<chat_id>`, `space` is `<space_type>:<space_id>`.
+
+### Session policy
+
+Agent dispatch emits a `SessionPolicy` (dimensions + identity links). The session package then converts it into a canonical session key and durable storage. Routing owns "what should isolate this conversation"; the session package owns "how that isolation becomes keys and storage".
+
+### Model routing
+
+A second routing stage selects between the agent's primary model and a configured light model, based on a weighted complexity score:
+
+```json
+{
+  "routing": {
+    "enabled": true,
+    "light_model": "gemini-2.0-flash",
+    "threshold": 0.35
+  }
+}
+```
+
+| Signal | Score |
+|--------|-------|
+| Attachments present | 1.00 |
+| Token estimate > 200 | 0.35 |
+| Token estimate > 50 | 0.15 |
+| Code block present | 0.40 |
+| Recent tool calls > 3 | 0.25 |
+| Recent tool calls 1–3 | 0.10 |
+| Conversation depth > 10 | 0.10 |
+
+If the score is below the threshold, the light model is used. Attachments always force the heavy model.
+
+---
+
+## Gateway and channels
+
+The Gateway is the message-bus bridge between external channels and the agent loop. It:
+
+- Starts and manages all enabled channel adapters (Telegram, Slack, Discord, etc.).
+- Receives inbound messages, normalizes them, and dispatches them through the routing system.
+- Publishes agent responses back to the originating channel.
+- Hosts the shared HTTP server used by webhook-based channels (LINE, Feishu, etc.) at `gateway.host:gateway.port` (default `127.0.0.1:18790`).
+
+Start the Gateway with:
+
+```bash
+operator gateway
+```
+
+Log verbosity is controlled by `gateway.log_level` or `OPERATOR_LOG_LEVEL`. The default level is `fatal`.
+
+---
+
+## Bus and event system
+
+Operator's internal event bus (`pkg/bus`) carries `InboundContext` and `Event` messages between the Gateway, routing layer, and agent loop. Events are also fanned out to registered `EventObserver` hooks.
+
+Common event kinds:
+
+| Kind | Description |
+|------|-------------|
+| `turn_start` / `turn_end` | Agent turn lifecycle. |
+| `llm_request` / `llm_response` | LLM call boundaries. |
+| `tool_exec_start` / `tool_exec_end` | Tool call lifecycle. |
+| `tool_exec_skipped` | Tool call denied or bypassed. |
+| `steering_injected` | A steering message was injected mid-turn. |
+| `interrupt_received` | An interrupt signal arrived. |
+| `error` | An error event. |
+
+---
+
+## Memory and state
+
+Operator distinguishes three memory types:
+
+| Type | Scope | Persistence |
+|------|-------|-------------|
+| Session history | Per conversation | JSONL on disk, survives restarts |
+| Session metadata | Per conversation | `.meta.json` sidecar, includes summary and aliases |
+| Ephemeral (SubTurn) | Per sub-agent turn | In-memory only, discarded on completion |
+
+Long sessions are automatically summarized when `summarize_message_threshold` or `summarize_token_percent` is reached, keeping the context window manageable.
+
+### SubTurn
+
+Sub-turns are short-lived child agent executions. They use an `ephemeralSessionStore` that satisfies the same `SessionStore` interface as the durable store, but keeps data in memory only. This lets sub-agents reuse the full session API without writing into the parent's durable history.
+
+### Steering
+
+Steering allows messages to be injected into a running agent loop between tool calls, without interrupting the current turn. The agent processes the injected message before continuing with its next tool call.
+
+---
+
+## Related docs
+
+<Columns cols={2}>
+  <Card title="Session system" icon="database" href="/reference/architecture">
+    Scope allocation, JSONL persistence, alias compatibility, and migration.
+  </Card>
+  <Card title="Hook protocol" icon="webhook" href="/reference/hook-protocol">
+    Intercept LLM calls and tool executions with JSON-RPC hooks.
+  </Card>
+  <Card title="Config schema" icon="sliders" href="/reference/config-schema">
+    Complete reference for all config.json fields.
+  </Card>
+  <Card title="Cron reference" icon="clock" href="/reference/cron-cli">
+    Schedule recurring jobs and reminders.
+  </Card>
+</Columns>

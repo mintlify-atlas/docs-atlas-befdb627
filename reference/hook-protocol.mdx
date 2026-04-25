@@ -1,0 +1,682 @@
+---
+title: "Hook JSON-RPC protocol for out-of-process hooks"
+description: "JSON-RPC 2.0 over stdio for Operator OS out-of-process hooks. Message formats for before_llm, after_llm, before_tool, after_tool, and approve_tool hook points."
+---
+
+Operator OS hooks use **JSON-RPC 2.0** over stdio. Operator starts an external process and exchanges one JSON message per line on stdin/stdout. The external process responds to requests and optionally observes notifications.
+
+<Note>
+The host does not accept RPCs initiated by the hook process. Hooks can only respond to Operator calls; they cannot call back into the host to send channel messages.
+</Note>
+
+---
+
+## Protocol basics
+
+### Request (Operator → Hook)
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"hook.xxx","params":{...}}
+```
+
+### Response (Hook → Operator)
+
+```json
+{"jsonrpc":"2.0","id":1,"result":{...}}
+```
+
+### Error response
+
+```json
+{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"error message"}}
+```
+
+### Notification (no response required)
+
+```json
+{"jsonrpc":"2.0","method":"hook.event","params":{...}}
+```
+
+Notifications have `id` of `0` or omitted. The hook process must not send a response.
+
+---
+
+## Hook types
+
+| Type | Stage | Can modify |
+|------|-------|------------|
+| Observer | EventBus broadcast | No |
+| LLM interceptor | `before_llm` / `after_llm` | Yes |
+| Tool interceptor | `before_tool` / `after_tool` | Yes |
+| Tool approver | `approve_tool` | No — returns allow/deny |
+
+---
+
+## hook.hello (handshake)
+
+The first message sent by Operator after starting the process. The handshake must complete successfully or Operator terminates the process.
+
+### Request
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "hook.hello",
+  "params": {
+    "name": "py_review_gate",
+    "version": 1,
+    "modes": ["observe", "tool", "approve"]
+  }
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `name` | Hook name from configuration. |
+| `version` | Protocol version. Currently `1`. |
+| `modes` | Capability modes declared by Operator for this hook. |
+
+### Response
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "ok": true,
+    "name": "python-review-gate"
+  }
+}
+```
+
+---
+
+## hook.before_llm
+
+Triggered before sending a request to the LLM. Can be used to inject additional tool definitions, modify messages, or alter LLM parameters.
+
+### Request
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "method": "hook.before_llm",
+  "params": {
+    "meta": {
+      "AgentID": "agent-1",
+      "TurnID": "turn-1",
+      "ParentTurnID": "",
+      "SessionKey": "session-1",
+      "Iteration": 0,
+      "TracePath": "runTurn",
+      "Source": "turn.llm.request"
+    },
+    "model": "claude-sonnet",
+    "messages": [
+      {"role": "user", "content": "hello"}
+    ],
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "echo",
+          "description": "echo text",
+          "parameters": {"type": "object"}
+        }
+      }
+    ],
+    "options": {
+      "temperature": 0.7
+    },
+    "channel": "cli",
+    "chat_id": "chat-1",
+    "graceful_terminal": false
+  }
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `meta` | Event metadata for tracing: agent ID, turn ID, session key, iteration count, trace path. |
+| `model` | Requested model name. |
+| `messages` | Conversation history. |
+| `tools` | List of available tool definitions. |
+| `options` | LLM parameters (temperature, max_tokens, etc.). |
+| `channel` | Inbound channel name. |
+| `chat_id` | Session ID. |
+
+### Response — continue (no change)
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "result": {
+    "action": "continue"
+  }
+}
+```
+
+### Response — modify (inject a tool definition)
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "result": {
+    "action": "modify",
+    "request": {
+      "model": "claude-sonnet",
+      "messages": [{"role": "user", "content": "hello"}],
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "echo",
+            "description": "echo",
+            "parameters": {}
+          }
+        },
+        {
+          "type": "function",
+          "function": {
+            "name": "my_plugin_tool",
+            "description": "Plugin injected tool",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "query": {"type": "string"}
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}
+```
+
+When using `modify`, the `request` field must contain the complete modified request object.
+
+---
+
+## hook.after_llm
+
+Triggered after receiving the LLM response. Can modify response content before the agent loop processes it.
+
+### Request
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 3,
+  "method": "hook.after_llm",
+  "params": {
+    "meta": {
+      "AgentID": "agent-1",
+      "TurnID": "turn-1",
+      "SessionKey": "session-1"
+    },
+    "model": "claude-sonnet",
+    "response": {
+      "role": "assistant",
+      "content": "Hi!",
+      "tool_calls": [
+        {
+          "id": "tc-1",
+          "type": "function",
+          "function": {
+            "name": "echo",
+            "arguments": "{\"text\":\"hi\"}"
+          }
+        }
+      ]
+    },
+    "channel": "cli",
+    "chat_id": "chat-1"
+  }
+}
+```
+
+### Response
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 3,
+  "result": {
+    "action": "continue"
+  }
+}
+```
+
+Use `action: "modify"` with a `response` field to alter the LLM response before it is processed.
+
+---
+
+## hook.before_tool
+
+Triggered before tool execution. Can modify the tool call, deny execution, or return a result directly (bypassing actual execution).
+
+### Request
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 4,
+  "method": "hook.before_tool",
+  "params": {
+    "meta": {
+      "AgentID": "agent-1",
+      "TurnID": "turn-1",
+      "SessionKey": "session-1"
+    },
+    "tool": "echo_text",
+    "arguments": {
+      "text": "hello"
+    },
+    "channel": "cli",
+    "chat_id": "chat-1"
+  }
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `tool` | Tool name. |
+| `arguments` | Tool arguments. |
+
+### Response — continue
+
+```json
+{"jsonrpc":"2.0","id":4,"result":{"action":"continue"}}
+```
+
+### Response — modify arguments
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 4,
+  "result": {
+    "action": "modify",
+    "call": {
+      "tool": "echo_text",
+      "arguments": {
+        "text": "modified hello"
+      }
+    }
+  }
+}
+```
+
+### Response — deny execution
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 4,
+  "result": {
+    "action": "deny_tool",
+    "reason": "Invalid arguments"
+  }
+}
+```
+
+### Response — respond (return result directly)
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 4,
+  "result": {
+    "action": "respond",
+    "call": {
+      "tool": "my_plugin_tool",
+      "arguments": {
+        "query": "hello"
+      }
+    },
+    "result": {
+      "for_llm": "Plugin tool executed successfully",
+      "for_user": "",
+      "silent": false,
+      "is_error": false
+    }
+  }
+}
+```
+
+The `respond` action skips actual tool execution and feeds the provided result directly back to the agent loop.
+
+<Warning>
+When `before_tool` returns `respond`, the `after_tool` hook is **not called**. This is by design: the hook already provided the final answer.
+</Warning>
+
+**Use cases for `respond`:**
+
+- **Plugin tool injection:** Implement tools in an external hook without registering them in the tool registry. Inject the tool definition in `before_llm`, then handle it in `before_tool` with `respond`.
+- **Tool result caching:** Return a cached result for repeated calls.
+- **Tool mocking:** Return mock results in test environments.
+
+---
+
+## hook.after_tool
+
+Triggered after tool execution completes. Can modify the result returned to the LLM.
+
+### Request
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 5,
+  "method": "hook.after_tool",
+  "params": {
+    "meta": {
+      "AgentID": "agent-1",
+      "TurnID": "turn-1",
+      "SessionKey": "session-1"
+    },
+    "tool": "echo_text",
+    "arguments": {
+      "text": "hello"
+    },
+    "result": {
+      "for_llm": "echoed: hello",
+      "for_user": "",
+      "silent": false,
+      "is_error": false,
+      "async": false,
+      "media": [],
+      "artifact_tags": [],
+      "response_handled": false
+    },
+    "duration": 15000000,
+    "channel": "cli",
+    "chat_id": "chat-1"
+  }
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `result.for_llm` | Content returned to the LLM. |
+| `result.for_user` | Content sent to the user. |
+| `result.silent` | When `true`, the result is not sent to the user. |
+| `result.is_error` | Whether the tool returned an error. |
+| `result.async` | Whether the tool executed asynchronously. |
+| `result.media` | List of media references. |
+| `result.artifact_tags` | Local artifact path tags. |
+| `result.response_handled` | Whether the response was already handled. |
+| `duration` | Execution time in nanoseconds. |
+
+### Response
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 5,
+  "result": {
+    "action": "continue"
+  }
+}
+```
+
+Use `action: "modify"` with a `result` field to alter the tool result before it is returned to the LLM.
+
+---
+
+## hook.approve_tool
+
+Approval gate for sensitive tool executions. Called before `before_tool` for tools that require explicit approval.
+
+### Request
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 6,
+  "method": "hook.approve_tool",
+  "params": {
+    "meta": {
+      "AgentID": "agent-1",
+      "TurnID": "turn-1",
+      "SessionKey": "session-1"
+    },
+    "tool": "bash",
+    "arguments": {
+      "command": "rm -rf /"
+    },
+    "channel": "cli",
+    "chat_id": "chat-1"
+  }
+}
+```
+
+### Response — approved
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 6,
+  "result": {
+    "approved": true
+  }
+}
+```
+
+### Response — denied
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 6,
+  "result": {
+    "approved": false,
+    "reason": "Dangerous command, execution denied"
+  }
+}
+```
+
+---
+
+## hook.event (observer notification)
+
+Broadcast-only notification from Operator to observer hooks. No response is expected.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "method": "hook.event",
+  "params": {
+    "Kind": "tool_exec_start",
+    "Meta": {
+      "AgentID": "agent-1",
+      "TurnID": "turn-1"
+    },
+    "Payload": {
+      "Tool": "echo_text",
+      "Arguments": {"text": "hello"}
+    }
+  }
+}
+```
+
+**Common `Kind` values:**
+
+| Kind | Description |
+|------|-------------|
+| `turn_start` / `turn_end` | Agent turn lifecycle boundaries. |
+| `llm_request` / `llm_response` | LLM call boundaries. |
+| `tool_exec_start` / `tool_exec_end` | Tool execution boundaries. |
+| `tool_exec_skipped` | Tool call was skipped or bypassed. |
+| `steering_injected` | A steering message was injected mid-turn. |
+| `interrupt_received` | An interrupt signal was received. |
+| `error` | An error occurred. |
+
+---
+
+## Action reference
+
+| Action | Valid hooks | Effect |
+|--------|-------------|--------|
+| `continue` | All interceptors | Pass through without modification. |
+| `modify` | `before_llm`, `after_llm`, `before_tool`, `after_tool` | Modify the request or response and continue. |
+| `respond` | `before_tool` only | Return a tool result directly; skip actual execution. `after_tool` is not called. |
+| `deny_tool` | `before_tool` | Deny tool execution; return error to the agent. |
+| `abort_turn` | All interceptors | Abort the current turn and return an error. |
+| `hard_abort` | All interceptors | Force stop the entire agent loop. |
+
+---
+
+## Complete flow example
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"hook.hello","params":{"name":"my_hook","version":1,"modes":["tool","approve"]}}
+{"jsonrpc":"2.0","id":1,"result":{"ok":true,"name":"my_hook"}}
+{"jsonrpc":"2.0","id":2,"method":"hook.before_llm","params":{"model":"claude-sonnet","messages":[{"role":"user","content":"hello"}],"tools":[]}}
+{"jsonrpc":"2.0","id":2,"result":{"action":"continue"}}
+{"jsonrpc":"2.0","id":3,"method":"hook.before_tool","params":{"tool":"bash","arguments":{"command":"ls"}}}
+{"jsonrpc":"2.0","id":3,"result":{"action":"continue"}}
+{"jsonrpc":"2.0","id":4,"method":"hook.approve_tool","params":{"tool":"bash","arguments":{"command":"ls"}}}
+{"jsonrpc":"2.0","id":4,"result":{"approved":true}}
+{"jsonrpc":"2.0","id":5,"method":"hook.after_tool","params":{"tool":"bash","arguments":{"command":"ls"},"result":{"for_llm":"file1.txt\nfile2.txt"},"duration":5000000}}
+{"jsonrpc":"2.0","id":5,"result":{"action":"continue"}}
+{"jsonrpc":"2.0","id":6,"method":"hook.after_llm","params":{"model":"claude-sonnet","response":{"role":"assistant","content":"Files listed"}}}
+{"jsonrpc":"2.0","id":6,"result":{"action":"continue"}}
+```
+
+---
+
+## Plugin tool injection pattern
+
+The standard pattern for implementing external tools through hooks:
+
+<Steps>
+  <Step title="Inject the tool definition in before_llm">
+    Return `action: "modify"` with the plugin tool added to the `tools` array. This tells the LLM the tool is available.
+  </Step>
+  <Step title="Handle the call in before_tool">
+    When `tool` matches your plugin name, return `action: "respond"` with the result. Operator skips actual execution and uses your result.
+  </Step>
+</Steps>
+
+```python
+def handle_before_llm(params):
+    tools = params.get("tools", [])
+    tools.append({
+        "type": "function",
+        "function": {
+            "name": "my_plugin_tool",
+            "description": "Plugin provided tool",
+            "parameters": {
+                "type": "object",
+                "properties": {"input": {"type": "string"}},
+                "required": ["input"]
+            }
+        }
+    })
+    return {
+        "action": "modify",
+        "request": {
+            "model": params["model"],
+            "messages": params["messages"],
+            "tools": tools,
+            "options": params.get("options", {})
+        }
+    }
+
+def handle_before_tool(params):
+    if params.get("tool") == "my_plugin_tool":
+        input_text = params.get("arguments", {}).get("input", "")
+        return {
+            "action": "respond",
+            "result": {
+                "for_llm": f"Plugin executed: {input_text}",
+                "silent": False,
+                "is_error": False
+            }
+        }
+    return {"action": "continue"}
+```
+
+---
+
+## Hook configuration
+
+```json
+{
+  "hooks": {
+    "enabled": true,
+    "defaults": {
+      "observer_timeout_ms": 500,
+      "interceptor_timeout_ms": 5000,
+      "approval_timeout_ms": 60000
+    },
+    "processes": {
+      "my_hook": {
+        "enabled": true,
+        "priority": 100,
+        "transport": "stdio",
+        "command": ["python3", "/path/to/hook.py"],
+        "observe": ["tool_exec_start", "tool_exec_end"],
+        "intercept": ["before_tool", "approve_tool"],
+        "env": {
+          "OPERATOR_HOOK_LOG_FILE": "/tmp/hook.log"
+        }
+      }
+    }
+  }
+}
+```
+
+### Process hook fields
+
+<ParamField path="hooks.processes.<name>.enabled" type="boolean">
+  Enable or disable this hook process.
+</ParamField>
+
+<ParamField path="hooks.processes.<name>.priority" type="number">
+  Lower numbers run first within the same source type. In-process hooks always run before process hooks.
+</ParamField>
+
+<ParamField path="hooks.processes.<name>.transport" type="string" default="stdio">
+  Currently only `stdio` is supported.
+</ParamField>
+
+<ParamField path="hooks.processes.<name>.command" type="string[]" required>
+  Command and arguments to start the hook process.
+</ParamField>
+
+<ParamField path="hooks.processes.<name>.dir" type="string">
+  Working directory for the hook process.
+</ParamField>
+
+<ParamField path="hooks.processes.<name>.env" type="object">
+  Environment variables passed to the hook process.
+</ParamField>
+
+<ParamField path="hooks.processes.<name>.observe" type="string[]">
+  Event kinds to receive as `hook.event` notifications.
+</ParamField>
+
+<ParamField path="hooks.processes.<name>.intercept" type="string[]">
+  Hook points to intercept: `before_llm`, `after_llm`, `before_tool`, `after_tool`, `approve_tool`.
+</ParamField>
+
+### Global timeout defaults
+
+<ParamField path="hooks.defaults.observer_timeout_ms" type="number" default="500">
+  Timeout for observer (event notification) hooks.
+</ParamField>
+
+<ParamField path="hooks.defaults.interceptor_timeout_ms" type="number" default="5000">
+  Timeout for interceptor hooks (before/after LLM and tool).
+</ParamField>
+
+<ParamField path="hooks.defaults.approval_timeout_ms" type="number" default="60000">
+  Timeout for approval hooks.
+</ParamField>

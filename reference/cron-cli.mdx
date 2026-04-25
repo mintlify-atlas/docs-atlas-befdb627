@@ -1,0 +1,216 @@
+---
+title: "operator cron — schedule and manage recurring jobs"
+description: "operator cron list, add, disable, remove — with flags, cron expression syntax, interval scheduling, execution modes, and jobs.json persistence."
+---
+
+Operator OS includes a built-in cron system for one-time reminders, recurring tasks, and scheduled shell commands. Jobs are persisted to disk and survive restarts.
+
+---
+
+## operator cron list
+
+List all scheduled jobs stored in the current workspace.
+
+```bash
+operator cron list
+```
+
+Shows all jobs, including disabled ones. Disabled jobs remain in the store and still appear here.
+
+---
+
+## operator cron add
+
+Add a new scheduled job.
+
+```bash
+operator cron add [flags]
+```
+
+### Flags
+
+<ParamField path="--name" type="string" required>
+  Human-readable label for the job.
+</ParamField>
+
+<ParamField path="--message" type="string" required>
+  The message payload to deliver or process when the job fires.
+</ParamField>
+
+<ParamField path="--cron" type="string">
+  A cron expression for recurring schedules, for example `"0 9 * * *"`. Mutually exclusive with `--every`.
+</ParamField>
+
+<ParamField path="--every" type="number">
+  Recurring interval in seconds, for example `300` for every 5 minutes. Mutually exclusive with `--cron`.
+</ParamField>
+
+<ParamField path="--deliver" type="boolean">
+  When set, the message is published directly to the channel without agent processing. See [delivery modes](#delivery-modes) below.
+</ParamField>
+
+### Examples
+
+```bash
+# Recurring job via cron expression — agent processes the message
+operator cron add --name "Daily summary" --message "Summarize today's logs" --cron "0 18 * * *"
+
+# Recurring job on a fixed interval — message delivered directly to channel
+operator cron add --name "Ping" --message "heartbeat" --every 300 --deliver
+```
+
+<Note>
+The CLI supports recurring jobs only (`--every` or `--cron`). There is no CLI flag for one-time `at` jobs. One-time jobs can be created by the agent itself through the cron tool.
+</Note>
+
+---
+
+## operator cron disable
+
+Disable a job by ID. The job stays in the store and appears in `cron list`, but its payload will not execute when it fires.
+
+```bash
+operator cron disable <id>
+```
+
+---
+
+## operator cron remove
+
+Remove a job from the store entirely.
+
+```bash
+operator cron remove <id>
+```
+
+---
+
+## Schedule types
+
+The cron tool supports three schedule forms:
+
+| Type | Description |
+|------|-------------|
+| `every_seconds` | Recurring interval in seconds. CLI flag: `--every <seconds>`. |
+| `cron_expr` | Standard cron expression. CLI flag: `--cron '<expr>'`. |
+| `at_seconds` | One-time job, relative offset from now in seconds. Agent-created only; no CLI flag. |
+
+One-time `at_seconds` jobs are deleted from the store after they run. Recurring jobs remain until explicitly removed.
+
+### Cron expression syntax
+
+Operator uses standard 5-field cron expressions:
+
+```
+┌─────────── minute        (0–59)
+│ ┌───────── hour          (0–23)
+│ │ ┌─────── day of month  (1–31)
+│ │ │ ┌───── month         (1–12)
+│ │ │ │ ┌─── day of week   (0–6, Sunday = 0)
+│ │ │ │ │
+* * * * *
+```
+
+**Common expressions**
+
+| Expression | Meaning |
+|------------|---------|
+| `0 9 * * *` | Every day at 9:00 AM |
+| `0 18 * * 1-5` | Weekdays at 6:00 PM |
+| `*/30 * * * *` | Every 30 minutes |
+| `0 0 1 * *` | First day of every month at midnight |
+| `0 9 * * 1` | Every Monday at 9:00 AM |
+
+---
+
+## Delivery modes
+
+Each job is stored with a message payload. When the job fires, one of three execution modes applies:
+
+### Agent turn (default)
+
+```bash
+operator cron add --name "Daily summary" --message "Summarize today's logs" --cron "0 18 * * *"
+```
+
+The message is sent back through the agent loop as a new turn. The agent reasons, may call tools, and produces a reply. Use this for scheduled work that requires reasoning or tool use.
+
+### Direct delivery (`--deliver`)
+
+```bash
+operator cron add --name "Ping" --message "heartbeat" --every 300 --deliver
+```
+
+The message is published directly to the target channel and recipient without agent processing. Use this for literal reminders or notifications.
+
+### Command execution
+
+When a job includes a `command` field (set via the agent's cron tool, not the CLI), Operator runs the shell command through the `exec` tool and publishes the output back to the channel.
+
+- `deliver` is forced to `false` for command jobs.
+- The `message` field becomes descriptive text only.
+- Requires `tools.exec.enabled: true`.
+
+<Warning>
+The `--command` flag is not exposed on the CLI. Command jobs must be created through the agent.
+</Warning>
+
+---
+
+## Configuration and security gates
+
+### `tools.cron`
+
+<ParamField path="tools.cron.enabled" type="boolean" default="true">
+  Controls whether the agent-facing cron tool is registered. When `false`, users cannot create or manage jobs through the agent. The CLI still reads and writes the same job store.
+</ParamField>
+
+<ParamField path="tools.cron.exec_timeout_minutes" type="number" default="5">
+  Timeout for scheduled command execution. Set `0` for no timeout.
+</ParamField>
+
+<ParamField path="tools.cron.allow_command" type="boolean" default="true">
+  Soft gate for command jobs. When `false`, command jobs are still allowed if the caller explicitly passes `command_confirm: true`. Command jobs also require an internal channel.
+</ParamField>
+
+### `tools.exec`
+
+Scheduled command jobs depend on `tools.exec.enabled`. If exec is disabled:
+
+- New command jobs are rejected.
+- Existing command jobs publish a `command execution is disabled` error when they fire.
+
+**Example config**
+
+```json
+{
+  "tools": {
+    "cron": {
+      "enabled": true,
+      "exec_timeout_minutes": 5,
+      "allow_command": true
+    },
+    "exec": {
+      "enabled": true
+    }
+  }
+}
+```
+
+---
+
+## Persistence
+
+Jobs are stored in:
+
+```
+<workspace>/cron/jobs.json
+```
+
+The default workspace is `~/.operator/workspace`. If `OPERATOR_HOME` is set, the workspace becomes `$OPERATOR_HOME/workspace`.
+
+Both the Gateway and the `operator cron` CLI subcommands read and write the same `cron/jobs.json` file.
+
+- One-time `at_seconds` jobs are deleted after they run.
+- Recurring jobs remain in the store until removed with `operator cron remove`.
+- Disabled jobs remain in the store and appear in `operator cron list`.

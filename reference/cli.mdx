@@ -1,0 +1,230 @@
+---
+title: "Operator OS CLI command reference"
+description: "Complete reference for every operator command: onboard, agent, gateway, model, mcp, cron, skills, migrate, auth, and the launcher binaries with all flags."
+---
+
+Operator OS ships a single `operator` binary. All commands follow the pattern `operator <command> [flags] [args]`.
+
+## operator onboard
+
+Initialize the configuration file and workspace directory on a new installation.
+
+```bash
+operator onboard
+```
+
+Creates `~/.operator/config.json` and the default workspace at `~/.operator/workspace`. Run this once after installation before using any other commands.
+
+---
+
+## operator agent
+
+Chat with the agent from the terminal. Supports both one-shot and interactive modes.
+
+**One-shot message**
+
+```bash
+operator agent -m "What is 2+2?"
+```
+
+**Interactive session**
+
+```bash
+operator agent
+```
+
+| Flag | Description |
+|------|-------------|
+| `-m`, `--message` | Send a single message and exit. |
+
+Use `operator agent` without flags to start a persistent interactive chat session in your terminal.
+
+---
+
+## operator gateway
+
+Start the Gateway, which connects all configured channels (Telegram, Discord, Slack, etc.) and routes inbound messages to the agent loop.
+
+```bash
+operator gateway
+```
+
+The Gateway listens on `gateway.host:gateway.port` (default `127.0.0.1:18790`). For remote access, Docker, or VM setups, set `OPERATOR_GATEWAY_HOST=0.0.0.0` or use the `-public` flag on `operator-launcher`.
+
+---
+
+## operator status
+
+Print the current runtime status.
+
+```bash
+operator status
+```
+
+---
+
+## operator version
+
+Print version and build information.
+
+```bash
+operator version
+```
+
+---
+
+## operator model
+
+View or switch the default model for the agent.
+
+```bash
+operator model
+```
+
+Displays the currently configured default model. Follow prompts to switch to a different model from `model_list`.
+
+---
+
+## operator mcp
+
+Manage MCP server entries in `config.json`. See [MCP CLI reference](/reference/mcp-cli) for the full reference.
+
+| Command | Description |
+|---------|-------------|
+| `operator mcp list` | List all configured MCP servers. |
+| `operator mcp list --status` | List servers and probe each for connectivity. |
+| `operator mcp add <name> -- <cmd> [args]` | Add or update a server entry. |
+| `operator mcp show <name>` | Show full details and exposed tools for one server. |
+| `operator mcp test <name>` | Test connectivity to one configured server. |
+| `operator mcp edit` | Open `config.json` in `$EDITOR`. |
+| `operator mcp remove <name>` | Remove a server entry. |
+
+**Examples**
+
+```bash
+# Add a stdio server
+operator mcp add filesystem -- npx -y @modelcontextprotocol/server-filesystem /tmp
+
+# Add a remote HTTP server
+operator mcp add context7 --transport http https://mcp.context7.com/mcp
+
+# Add with environment variable
+operator mcp add github --env GITHUB_PERSONAL_ACCESS_TOKEN=ghp_xxx -- npx -y @modelcontextprotocol/server-github
+
+# Add with env file (recommended for secrets)
+operator mcp add github --env-file .env.github -- npx -y @modelcontextprotocol/server-github
+
+# Test a server
+operator mcp test filesystem
+
+# Remove a server
+operator mcp remove filesystem
+```
+
+---
+
+## operator cron
+
+Manage scheduled jobs. See [Cron CLI reference](/reference/cron-cli) for the full reference.
+
+| Command | Description |
+|---------|-------------|
+| `operator cron list` | List all scheduled jobs. |
+| `operator cron add` | Add a new scheduled job. |
+| `operator cron disable <id>` | Disable a scheduled job by ID. |
+| `operator cron remove <id>` | Remove a scheduled job by ID. |
+
+**Examples**
+
+```bash
+# Add a recurring job using a cron expression
+operator cron add --name "Daily summary" --message "Summarize today's logs" --cron "0 18 * * *"
+
+# Add a job on a fixed interval with direct delivery
+operator cron add --name "Ping" --message "heartbeat" --every 300 --deliver
+
+# List all jobs
+operator cron list
+```
+
+---
+
+## operator skills
+
+Search and manage skills from the ClawHub registry.
+
+| Command | Description |
+|---------|-------------|
+| `operator skills list` | List all installed skills. |
+| `operator skills search "<query>"` | Search ClawHub for skills matching a query. |
+| `operator skills install <name>` | Install a skill into the workspace. |
+
+**Examples**
+
+```bash
+operator skills list
+operator skills search "web scraping"
+operator skills install web-scraper
+```
+
+Skills are loaded from `SKILL.md` files in your workspace directory. Registry settings are configured under `tools.skills.registries` in `config.json`.
+
+---
+
+## operator migrate
+
+Migrate data and configuration from an older version of Operator OS.
+
+```bash
+operator migrate
+```
+
+Run this after upgrading to a new major version. Older config formats are migrated automatically, and sensitive values are moved into `.security.yml`.
+
+---
+
+## operator auth
+
+Authenticate with providers that require an OAuth or device-code login flow.
+
+**GitHub Copilot and similar providers**
+
+```bash
+operator auth login
+```
+
+**WeChat (Weixin) via QR code**
+
+```bash
+operator auth weixin
+```
+
+Opens the WeChat authentication flow. Scan the displayed QR code with the WeChat mobile app to connect.
+
+---
+
+## Launchers
+
+Operator OS ships two additional launcher binaries for desktop and server environments.
+
+### operator-launcher
+
+Starts the Web UI launcher. Opens a browser at `http://localhost:18800`.
+
+```bash
+operator-launcher
+```
+
+For remote access, Docker, or VM setups, add `-public` to listen on all interfaces:
+
+```bash
+operator-launcher -public
+```
+
+### operator-launcher-tui
+
+Starts the terminal UI launcher. Recommended for servers, SSH sessions, Raspberry Pi, and other headless environments.
+
+```bash
+operator-launcher-tui
+```

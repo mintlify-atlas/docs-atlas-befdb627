@@ -1,0 +1,113 @@
+---
+title: "Schedule tasks and reminders with the cron tool"
+description: "Schedule reminders, recurring interval jobs, and cron-expression tasks with Operator OS. Jobs persist in workspace/cron/jobs.json and survive restarts."
+---
+
+Operator OS includes a built-in `cron` tool that lets agents set, list, and cancel scheduled tasks. Jobs persist across restarts in `<workspace>/cron/jobs.json`.
+
+## Enable cron
+
+```json
+{
+  "tools": {
+    "cron": {
+      "enabled": true,
+      "exec_timeout_minutes": 5,
+      "allow_command": true
+    }
+  }
+}
+```
+
+| Config | Type | Default | Description |
+|--------|------|---------|-------------|
+| `enabled` | bool | true | Register the agent-facing cron tool |
+| `exec_timeout_minutes` | int | 5 | Execution timeout for command jobs (0 = no limit) |
+| `allow_command` | bool | true | Allow command jobs without extra confirmation |
+
+## Schedule types
+
+Operator supports three schedule forms:
+
+| Type | Field | Example | Description |
+|------|-------|---------|-------------|
+| One-time | `at_seconds` | relative offset in seconds | Fires once, then removed from the store |
+| Recurring interval | `every_seconds` | `300` | Repeats every N seconds |
+| Cron expression | `cron_expr` | `0 9 * * *` | Full cron syntax for complex schedules |
+
+<Note>
+The CLI `operator cron add` supports recurring jobs only (`--every` and `--cron`). There is no CLI flag for a one-time `at_seconds` job. One-time reminders are created by asking the agent in plain language.
+</Note>
+
+## Manage with the CLI
+
+```bash
+# List all scheduled jobs
+operator cron list
+
+# Add a recurring job with a cron expression
+operator cron add --name "Daily summary" --message "Summarize today's logs" --cron "0 18 * * *"
+
+# Add a recurring job on a fixed interval (every 5 minutes), delivered directly to the channel
+operator cron add --name "Ping" --message "heartbeat" --every 300 --deliver
+
+# Disable a job without removing it
+operator cron disable <job-id>
+
+# Remove a job
+operator cron remove <job-id>
+```
+
+## Ask the agent naturally
+
+You can schedule tasks in plain language from any chat channel:
+
+- "Remind me in 10 minutes"
+- "Remind me every 2 hours"
+- "Remind me at 9am daily"
+- "Check the weather every morning at 8am"
+
+## Execution modes
+
+Jobs store a message payload and execute in one of three modes:
+
+<CardGroup cols={3}>
+  <Card title="Agent turn (default)" icon="robot">
+    `deliver: false` — the saved message is sent back through the agent loop as a new turn. Use this for scheduled work that may need reasoning, tools, or a generated reply.
+  </Card>
+  <Card title="Direct delivery" icon="paper-plane">
+    `deliver: true` — the saved message is published directly to the target channel without agent processing. Use the `--deliver` flag in `operator cron add`.
+  </Card>
+  <Card title="Command job" icon="terminal">
+    `command` field set — Operator runs the shell command via the `exec` tool and publishes the output back to the channel. Requires an internal channel. `deliver` is forced to `false`.
+  </Card>
+</CardGroup>
+
+## Command job security
+
+Command jobs require `tools.exec.enabled` to be `true`. If exec is disabled:
+
+- New command jobs are rejected by the cron tool
+- Existing command jobs publish a `command execution is disabled` error when they fire
+
+`allow_command: false` is not a hard disable. Operator still allows a command job when the caller explicitly passes `command_confirm: true`. Non-command reminders can be scheduled from any channel; command jobs require an internal channel.
+
+## Persistence
+
+Jobs are stored at:
+
+```
+<workspace>/cron/jobs.json
+```
+
+The default workspace is `~/.operator/workspace`. If `OPERATOR_HOME` is set, the workspace becomes `$OPERATOR_HOME/workspace`. Both the gateway and the `operator cron` CLI subcommands use the same `jobs.json` file.
+
+- One-time `at_seconds` jobs are deleted after they run
+- Recurring jobs stay in the store until removed with `operator cron remove`
+- Disabled jobs remain in the store and appear in `operator cron list`
+
+## Environment variable
+
+```bash
+OPERATOR_TOOLS_CRON_EXEC_TIMEOUT_MINUTES=10
+```

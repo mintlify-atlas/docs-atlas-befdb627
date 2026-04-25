@@ -1,0 +1,121 @@
+{
+  "projectType": "cli-tool",
+  "projectName": "Operator OS",
+  "projectDescription": "An ultra-lightweight AI agent framework for constrained environments, delivering autonomous agents with persistent memory and multi-channel messaging in a single self-contained binary.",
+  "theme": "aspen",
+  "primaryColor": "#94cb04",
+  "lightColor": "#545454",
+  "darkColor": null,
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "installation"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/providers-models",
+              "guides/channels",
+              "guides/docker",
+              "guides/hardware"
+            ]
+          },
+          {
+            "group": "Configuration",
+            "pages": [
+              "configuration/overview",
+              "configuration/security",
+              "configuration/routing-sessions",
+              "configuration/tools"
+            ]
+          },
+          {
+            "group": "Advanced",
+            "pages": [
+              "advanced/hooks",
+              "advanced/mcp",
+              "advanced/skills",
+              "advanced/spawn-async",
+              "advanced/scheduling"
+            ]
+          },
+          {
+            "group": "Operations",
+            "pages": [
+              "operations/troubleshooting",
+              "operations/migration"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Reference",
+        "groups": [
+          {
+            "group": "CLI Reference",
+            "pages": [
+              "reference/cli",
+              "reference/mcp-cli",
+              "reference/cron-cli"
+            ]
+          },
+          {
+            "group": "Architecture",
+            "pages": [
+              "reference/architecture",
+              "reference/hook-protocol",
+              "reference/config-schema"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Ultra-lightweight runtime under 10 MB memory footprint with sub-second cold starts",
+    "Single portable binary for x86_64, ARM64, and RISC-V architectures",
+    "30+ AI model providers including OpenAI, Anthropic, Gemini, Ollama, and local models",
+    "18+ messaging channels: Telegram, Discord, Slack, WhatsApp, Matrix, and more",
+    "Persistent memory and structured long-term context across restarts",
+    "MCP (Model Context Protocol) support for external tool integration",
+    "Modular skills system with ClawHub registry",
+    "Built-in cron scheduling for recurring and one-shot tasks",
+    "Hook system with observer, interceptor, and tool approval hooks",
+    "Security sandbox with workspace-level file and command access control",
+    "Multi-agent routing with flexible dispatch rules and session isolation",
+    "WebUI and TUI launchers for desktop and headless environments"
+  ],
+  "publicApiSurface": [
+    "operator onboard",
+    "operator agent [-m <message>]",
+    "operator gateway",
+    "operator status",
+    "operator version",
+    "operator model",
+    "operator mcp list|add|test|edit|remove",
+    "operator cron list|add|disable|remove",
+    "operator skills list|install|search",
+    "operator migrate",
+    "operator auth login",
+    "operator-launcher [-public]",
+    "operator-launcher-tui",
+    "config.json: model_list[]",
+    "config.json: agents.defaults",
+    "config.json: agents.dispatch.rules[]",
+    "config.json: channel_list",
+    "config.json: tools.web|exec|mcp|cron|skills",
+    "config.json: session.dimensions",
+    "config.json: heartbeat.enabled|interval",
+    ".security.yml: model_list, channels, web secrets",
+    "Hook API: EventObserver, LLMInterceptor, ToolInterceptor, ToolApprover",
+    "Hook actions: continue, modify, respond, deny_tool, abort_turn, hard_abort"
+  ]
+}
